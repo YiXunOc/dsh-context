@@ -37,6 +37,13 @@ export function makeContextModal(
   const DetailNote = makeDetailNote(kit)
   const ErrorBoundary = makeErrorBoundary(t)
 
+  /** The slot outlet re-renders this body on a locale switch; the browser's memoized labels follow the prop. */
+  function activeLocale(): string {
+    const locale = ctx.locale
+    /* v8 ignore next 1 -- older Host halves may serve no locale service; the live shell always does. */
+    return typeof locale.getLocale === 'function' ? locale.getLocale().active : 'en'
+  }
+
   function ContextModalBody(props: ContextModalProps): ReactElement | null {
     const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
     const open = typeof props.useContextModal === 'function' ? props.useContextModal(s => s) : false
@@ -109,7 +116,7 @@ export function makeContextModal(
 
     return (
       <div ref={backdropRef} className="lc-modal-backdrop" style={{ left: dock.left, right: dock.right }} onClick={close}>
-        <div className="lc-modal-card" onClick={(ev) => { ev.stopPropagation() }}>
+        <div className="lc-modal-card lc-modal-fill" onClick={(ev) => { ev.stopPropagation() }}>
           <div className="lc-modal-head">
             <span className="lc-modal-title">{t('tab.context')}</span>
             <button className="lc-modal-close hover:text-(--dsw-alias-label-primary) hover:bg-(--dsw-alias-bg-layer-2)" aria-label={t('cmd.close')} onClick={close}>×</button>
@@ -122,7 +129,7 @@ export function makeContextModal(
               <div className="lc-empty">{t('loading')}</div>
             )
           ) : (
-            <div>
+            <div className="lc-modal-body">
               <CurrentComposition
                 head={head}
                 subtitle={subtitle}
@@ -141,6 +148,7 @@ export function makeContextModal(
                 onHoverKey={setHoverCat}
                 detailState={source.detailState}
                 onDetailRetry={source.retryDetail}
+                locale={activeLocale()}
               />
             </div>
           )}

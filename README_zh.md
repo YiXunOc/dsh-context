@@ -63,11 +63,11 @@ dsh plugin --profile web update dsh-context@latest
 
 | 区块 | 解答的问题 |
 | --- | --- |
-| **KPI 栏** | 我的使用量如何——所选时间范围（7 天 / 30 天 / 全部）内的会话数、计费 Token、预估成本和缓存命中率。 |
+| **KPI 栏** | 我的使用量如何——所选时间范围（7 天 / 30 天 / 全部）内的会话数、计费 Token、预估成本、缓存命中率、轮次、工具执行和活跃时长，均按 step 发起日归因。 |
 | **7 天使用量图表** | 每天的花费和用量如何——最近 7 天每天的计费 Token 和预估成本以成对柱状图展示，按会话自身各请求的时间汇总（而不是按会话最后活跃日期）。 |
 | **活动热力图** | 我实际在什么时候工作——最近 8 周每日的计费 Token；点击某天即可筛选当天活跃的会话。 |
 | **设置入口** | 热力图下方的一行快捷入口——与 Context 标签页 Plugin Info 卡片中通往此插件偏好设置的受保护跳转相同。 |
-| **Context Composition** | 所选时间范围内各会话的上下文窗口都由什么组成。 |
+| **Context Composition** | 所选时间范围内的计费 Token 按 Context 标签页的组成分类拆分。 |
 | **会话卡片** | 每个会话的概况：组成环形图、计费 Token、轮次、成本以及工作区分组 / 项目路径；可按最近活动、Token 数或上下文大小排序、搜索、按工作区分组。点击卡片即可打开会话。 |
 
 ## 📊 Context 标签页
@@ -89,7 +89,7 @@ dsh plugin --profile web update dsh-context@latest
 
 标题中的占用率和组成数据读取的都是与聊天输入框上下文环形图相同的**官方 Token 计量投影**（`contextPressure` / `contextBreakdown`），因此数值始终与环形图一致——卡片中的百分比就是同一占用率，精确显示到小数点后一位。
 
-**Context Stats** 卡片中的 Agent Network 单元格会跳转至 **Fleet** 标签页，查看整个 Agent 家族的计费 Token 和预估成本。
+**Context Stats** 卡片中的 Agent Network 单元格会跳转至 **Fleet** 标签页，查看整个 Agent 家族的计费 Token 和预估成本。输入输出一行的胶囊同样是跳转链接：**用户输入** 打开上下文浏览器的用户消息，**读取 / 写入 / 搜索 / 图片** 落到文件活动卡片并选中对应筛选。
 
 ### Context Stats
 
@@ -142,6 +142,8 @@ dsh plugin --profile web update dsh-context@latest
 ![Image attachment cards with their dimensions, stored size, and token estimate](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-browser-images.png)
 
 - **与上一轮对比** — 各类别的有符号差异徽标（`+N` 项、`±Nk` Token）让你一眼看出某轮新增或回收了什么。压缩前的旧步骤会从已移除消息存档中重建；若某步骤的组成仅为近似值，卡片会明确说明。
+
+- **DNA 模式将上下文平铺展开** — 条形图按模型读取顺序逐项绘制色带，下方把同样的内容铺成一张平铺列表，最新的消息在最上（模型按从旧到新读取，列表即该顺序的倒排）：每行带有其在提示词中的位置（`#12`）、类别、引入步骤和 Token 开销，展开后可见同样的完整内容；工具定义与系统提示词作为两个分组行收尾。卡片与旁边的组成卡片、趋势卡片等高收尾——完整平铺的会话在卡片内滚动，而不会淹没整个页面。
 
 ### ⚡ 上下文事件 — 上下文窗口何时以及为何发生变化
 

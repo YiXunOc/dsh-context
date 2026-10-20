@@ -57,6 +57,16 @@ export function stageFile(baseline: Baseline, tagPath: string, localName: string
   return file
 }
 
+/** Stage one file only when the tag carries it: a line that does not ship the
+ * file stages nothing, and the sibling a staged module imports by relative
+ * path rides along. */
+function stageFileIfPresent(baseline: Baseline, tagPath: string, localName: string): boolean {
+  const run = spawnSync('git', ['-C', DSH_REPO, 'cat-file', '-e', `${baseline.tag}:${tagPath}`], { encoding: 'utf8' })
+  if (run.status !== 0) return false
+  stageFile(baseline, tagPath, localName)
+  return true
+}
+
 /** The host packages the tag's staged sources import at runtime, at this line's own versions. */
 function hostDepsOf(baseline: Baseline): Record<string, string> {
   return {
@@ -109,7 +119,7 @@ function driverSource(pluginUrl: string, developerMessages: boolean): string {
   return `
 import { Context } from '@deepseek-ai/cordis'
 import { SessionProjectionRegistry } from './registry/index.ts'
-import { snapshotJsonValue } from './dsh/json-values.ts'
+import { snapshotJsonValue } from './dsh/index.ts'
 const plugin = await import(${JSON.stringify(pluginUrl)})
 const ctx = new Context()
 const registry = new SessionProjectionRegistry(ctx)
