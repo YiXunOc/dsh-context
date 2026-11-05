@@ -23,6 +23,7 @@ export interface ProjectionDefinition<K extends keyof SessionProjectionMap, S> {
   wire: {
     viewSchema: z.ZodType<SessionProjectionMap[K]>
     view(state: S): SessionProjectionMap[K]
+    summary?: boolean
   }
   stateVersion: number
 }

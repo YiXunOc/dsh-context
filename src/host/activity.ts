@@ -344,6 +344,7 @@ export function createContextActivityDefinition(): ProjectionDefinition<'context
     // The view copies the ledger AND each entry's nested records so the registry, the cache writer, and the
     // wire can never mutate the fold's own record; every mutation above clones along its path.
     wire: {
+      summary: true,
       viewSchema: contextActivitySchema,
       view: state => ({
         days: Object.fromEntries(Object.entries(state.days).map(([k, v]) => [k, {

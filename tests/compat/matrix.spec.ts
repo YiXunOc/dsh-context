@@ -61,6 +61,12 @@ describe.skipIf(reasons.length > 0)('compat matrix — real dsh sources per base
       assert.deepEqual(report.keys, ['contextActivity', 'contextHeaders', 'contextTimeline'])
     })
 
+    test('host: the summary list retains statistics without the heavy headers on 0.2.2', () => {
+      if (baseline.id === 'v0.2.2-alpha.3') {
+        assert.deepEqual(report.summaryKeys, ['contextActivity', 'contextTimeline'])
+      }
+    })
+
     test('host: checkpoint rows pass the tag\'s lossless-JSON cache-write gate', () => {
       assert.equal(report.gateOk, true)
     })

@@ -15,8 +15,8 @@
  * refactor — not just "it broke somewhere".
  */
 
-/** The supported dsh tags, in lockstep with the BASELINES entries below. */
-export type BaselineId = 'v0.1.7-rc.2' | 'v0.2.0-rc.2' | 'v0.2.1-alpha.4'
+/** The supported dsh revisions, in lockstep with the BASELINES entries below. */
+export type BaselineId = 'v0.1.7-rc.2' | 'v0.2.0-rc.2' | 'v0.2.1-alpha.4' | 'v0.2.2-alpha.3'
 
 /** The harness web half's client faces, as far as the compat probes consume them. */
 export interface ClientSeam {
@@ -127,7 +127,7 @@ export interface ClientSeam {
 }
 
 export interface Baseline {
-  /** The dsh git tag in deepseek-ai/deepseek-harness (local checkout or CI fetch). */
+  /** The dsh git tag or exact commit in deepseek-ai/deepseek-harness (local checkout or CI fetch). */
   id: BaselineId
   tag: string
   cordis: string
@@ -257,7 +257,7 @@ function baseline(id: BaselineId, tag: string, session: string, cordis = '4.0.4'
         clientRpcFile: 'packages/client/connection/src/client/rpc.ts',
         clientRpcNeedle: 'call(channel, endpoint, payload',
         registryFile: 'packages/session/session-projection/src/index.ts',
-        registryNeedle: 'stateOf<',
+        registryNeedle: id === 'v0.2.2-alpha.3' ? 'stateOf(session: Session, key: string)' : 'stateOf<',
       },
       sidebar: {
         serviceFile: 'packages/client/ui-sidebar-right/src/client/index.ts',
@@ -272,6 +272,7 @@ function baseline(id: BaselineId, tag: string, session: string, cordis = '4.0.4'
         guideEntry: {
           file: 'packages/client/ui-sidebar-right/src/client/tab-registry.ts',
           fields: [
+            'readonly id: string',
             'readonly order: number',
             'readonly title: () => string',
             'readonly description?: () => string',
@@ -319,7 +320,7 @@ function baseline(id: BaselineId, tag: string, session: string, cordis = '4.0.4'
       },
       stockIds: {
         file: 'packages/bundle/base/cordis.patch.yml',
-        ids: line.stockIds ?? ['llm-deepseek', 'web-search-deepseek'],
+        ids: ['llm-deepseek', 'web-search-deepseek'],
       },
       providerFiles: [
         {
@@ -385,7 +386,8 @@ export const BASELINES: readonly Baseline[] = [
   // and the line continues to enforce the plugin dsh-peer gate this plugin's `>=0.1.7-rc.2` peers satisfy.
   baseline('v0.2.0-rc.2', 'dsh-v0.2.0-rc.2', '0.2.0-rc.2'),
   // The Portable target retains the V4 projection, settings, client slot and
-  // session navigation contracts. Pin its actual release tag, not a moving
-  // checkout: the real-source matrix exercises its registry and client faces.
+  // session navigation contracts; the real-source matrix exercises its tag.
   baseline('v0.2.1-alpha.4', 'dsh-v0.2.1-alpha.4', '0.2.1-alpha.4', '4.0.5-alpha.2'),
+  // Exact local host target: no v0.2.2-alpha.3 tag is present in this checkout.
+  baseline('v0.2.2-alpha.3', 'ae40ccc5b04e1e0da80e3b1112d368ab3c9f0b70', '0.2.2-alpha.3', '4.0.6-alpha.2'),
 ]

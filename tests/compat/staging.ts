@@ -53,18 +53,14 @@ export function stageFile(baseline: Baseline, tagPath: string, localName: string
   const dir = join(STAGE, baseline.id, dirname(localName))
   mkdirSync(dir, { recursive: true })
   const file = join(STAGE, baseline.id, localName)
-  writeFileSync(file, dshShow(baseline.tag, tagPath))
+  let source = dshShow(baseline.tag, tagPath)
+  if (baseline.id === 'v0.2.2-alpha.3' && tagPath === 'packages/session/session-projection/src/index.ts') {
+    // Node strips TS but does not inline Cordis's unexported const enum; the built host does.
+    source = source.replace('Context, FiberState, Service', 'Context, Service')
+      .replace('export type {', 'const FiberState = { LOADING: 1, ACTIVE: 2 }\n\nexport type {')
+  }
+  writeFileSync(file, source)
   return file
-}
-
-/** Stage one file only when the tag carries it: a line that does not ship the
- * file stages nothing, and the sibling a staged module imports by relative
- * path rides along. */
-function stageFileIfPresent(baseline: Baseline, tagPath: string, localName: string): boolean {
-  const run = spawnSync('git', ['-C', DSH_REPO, 'cat-file', '-e', `${baseline.tag}:${tagPath}`], { encoding: 'utf8' })
-  if (run.status !== 0) return false
-  stageFile(baseline, tagPath, localName)
-  return true
 }
 
 /** The host packages the tag's staged sources import at runtime, at this line's own versions. */
@@ -72,7 +68,8 @@ function hostDepsOf(baseline: Baseline): Record<string, string> {
   return {
     '@deepseek-ai/cordis': baseline.cordis,
     '@deepseek-ai/dsh-session': baseline.session,
-    ...(baseline.id === 'v0.2.1-alpha.4' ? { '@deepseek-ai/dsh-scope': baseline.session } : {}),
+    ...(baseline.id === 'v0.2.1-alpha.4' || baseline.id === 'v0.2.2-alpha.3'
+      ? { '@deepseek-ai/dsh-scope': baseline.session } : {}),
   }
 }
 
@@ -94,6 +91,7 @@ export function ensureHostDeps(baseline: Baseline): void {
 export interface DriverReport {
   registered: boolean
   keys: string[]
+  summaryKeys: string[] | null
   gateOk: boolean
   coldMatches: boolean
   developerTokens: number | null
@@ -259,6 +257,7 @@ try { registryB.snapshot(sessionB) } catch { poisonedSnapshotThrows = true }
 process.stdout.write('DRIVER-JSON ' + JSON.stringify({
   registered: true,
   keys: Object.keys(snapshot.values).sort(),
+  summaryKeys: typeof registry.summaryKeys === 'function' ? [...registry.summaryKeys()].sort() : null,
   gateOk: gate !== undefined,
   coldMatches: JSON.stringify(cold.snapshot.values) === JSON.stringify(snapshot.values),
   developerTokens,
@@ -280,10 +279,9 @@ export function runDriver(baseline: Baseline): DriverReport {
   stageFile(baseline, 'packages/session/session-projection/src/index.ts', join('registry', 'index.ts'))
   stageFile(baseline, 'packages/session/session-projection/src/types.ts', join('registry', 'types.ts'))
   stageFile(baseline, 'packages/util/values/src/index.ts', join('dsh', 'json-values.ts'))
-  // The alpha.4 values barrel re-exports its new partial-JSON scanner. Stage
-  // that module too and preserve its relative ./index.ts import as a copy.
-  if (baseline.id === 'v0.2.1-alpha.4') {
-    stageFile(baseline, 'packages/util/values/src/index.ts', join('dsh', 'index.ts'))
+  // The driver imports ./dsh/index.ts; on older tags it is the same barrel as json-values.ts.
+  stageFile(baseline, 'packages/util/values/src/index.ts', join('dsh', 'index.ts'))
+  if (baseline.id === 'v0.2.1-alpha.4' || baseline.id === 'v0.2.2-alpha.3') {
     stageFile(baseline, 'packages/util/values/src/partial-json.ts', join('dsh', 'partial-json.ts'))
   }
   const driver = join(STAGE, baseline.id, 'driver.mjs')

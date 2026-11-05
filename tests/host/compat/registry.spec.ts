@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'vitest'
 import { createContextHeadersDefinition } from '../../../src/host/headers'
+import { createContextActivityDefinition } from '../../../src/host/activity'
 import { createContextTimelineDefinition } from '../../../src/host/timeline'
 import {
   assistantMessage,
@@ -69,6 +70,11 @@ function bootSession(log = fullLog()): { driver: RegistryDriver; session: Sessio
 }
 
 describe('registry contract — the semantics every supported line shares', () => {
+  test('summary listing keeps timeline and activity but excludes heavy headers', () => {
+    assert.notEqual(createContextTimelineDefinition({}, () => true).wire.summary, false)
+    assert.notEqual(createContextActivityDefinition().wire.summary, false)
+    assert.equal(createContextHeadersDefinition().wire.summary, false)
+  })
   test('accepts both real units and serves both wire values after the canonical log', () => {
     const { driver, session } = bootSession()
     const snapshot = driver.snapshot(session)

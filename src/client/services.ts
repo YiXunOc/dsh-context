@@ -62,6 +62,7 @@ export function entrySeated(ctx: ClientCtx, name: string, id: string): boolean {
 
 /** The harness `SidebarRightGuideEntry` subset a right-Sidebar tab type contributes. */
 export interface SidebarGuideEntryLike {
+  id: string
   order: number
   title: () => string
   description?: () => string

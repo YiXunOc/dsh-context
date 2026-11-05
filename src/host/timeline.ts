@@ -302,7 +302,7 @@ export function createContextTimelineDefinition(config: Config, slim: () => bool
   const definition: ProjectionDefinition<'contextTimeline', TimelineState> = {
     key: 'contextTimeline',
     stateSchema: timelineStateSchema,
-    wire: { viewSchema: contextTimelineSchema, view },
+    wire: { viewSchema: contextTimelineSchema, view, summary: true },
     init: () => createTimelineState(),
     apply: (state: TimelineState, event: SessionEvent) => applyTimeline(state, event as Parameters<typeof applyTimeline>[1], bounds),
     // Bump on any change to the persisted state shape or the fold's semantics, which invalidates cached rows and
