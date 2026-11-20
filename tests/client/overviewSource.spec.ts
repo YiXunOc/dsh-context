@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import { afterEach, describe, test, vi } from 'vitest'
 import { type OverviewRequest, type OverviewScope } from '../../src/shared/types'
 import { cleanupMounts, flush, mount, settle, type Mounted } from './helpers/kit'
-import { BASE_COVERAGE, coverageOf, daysValue, pageValue, summaryRaw, summaryValue, tallyValue } from './helpers/overviewWire'
+import { BASE_COVERAGE, coverageOf, daysValue, pageValue, projectsValue, summaryRaw, summaryValue, tallyValue } from './helpers/overviewWire'
 import { currentSessionOf, projectOf, UNGROUPED_KEY } from '../../src/client/overviewModel'
 import { dayRangeWindow, orderedDayRange, rangeWindowOf } from '../../src/client/overviewQuery'
-import { foldStateOf } from '../../src/client/overviewSource'
+import { foldStateOf, overviewValueOf } from '../../src/client/overviewSource'
 
 describe('overviewSource', () => {
 
@@ -164,6 +164,21 @@ async function mountTally(mod: Modules, request: Omit<OverviewRequest, 'revision
   return { states, m }
 }
 
+interface ProjectsProbe {
+  states: import('../../src/client/overviewSource').PartState<{ projects: import('../../src/shared/types').OverviewProjectStat[]; pricingReady: boolean }>[]
+  m: Mounted
+}
+
+async function mountProjects(mod: Modules, request: Omit<OverviewRequest, 'revision'> | null, enabled = true): Promise<ProjectsProbe> {
+  const states: ProjectsProbe['states'] = []
+  function Probe(props: { request: Omit<OverviewRequest, 'revision'> | null; enabled: boolean }): null {
+    states.push(mod.source.useOverviewProjects(props.request, props.enabled))
+    return null
+  }
+  const m = await mount(h(Probe, { request, enabled }))
+  return { states, m }
+}
+
 function lastOf<T>(states: T[]): T {
   const found = states[states.length - 1]
   assert.ok(found !== undefined, 'the probe rendered')
@@ -202,17 +217,53 @@ describe('useOverviewSummary', () => {
     await probe.m.unmount()
   })
 
+  test('the host-resolved window is decoded as an additive summary field', async () => {
+    vi.useFakeTimers()
+    const mod = await fresh()
+    const window = { start: 10, end: 20, from: '2026-11-01', to: '2026-11-02' }
+    stubRoutes(() => summaryValue({ summary: { ...summaryRaw(), window } }))
+    const probe = await mountSummary(mod, { range: '30d' })
+    await advance(0)
+    assert.deepEqual(lastOf(probe.states).data?.summary.window, window)
+    await probe.m.unmount()
+  })
+
+  test('resolved-window nulls and hostile fields degrade without dropping the summary', async () => {
+    vi.useFakeTimers()
+    const mod = await fresh()
+    const cases = [
+      { start: 1, end: null, from: null, to: null },
+      { start: 'bad', end: 2, from: 'a', to: 'b' },
+      { start: 1, end: 'bad', from: 'a', to: 'b' },
+      { start: 1, end: 2, from: 7, to: 'b' },
+      { start: 1, end: 2, from: 'a', to: 7 },
+      'bad',
+    ]
+    for (const window of cases) {
+      stubRoutes(() => summaryValue({ summary: { ...summaryRaw(), window } }))
+      const probe = await mountSummary(mod, { range: '30d' })
+      await advance(0)
+      const resolved = lastOf(probe.states).data?.summary.window
+      if (typeof window === 'object' && window.start === 1 && window.end === null) {
+        assert.deepEqual(resolved, window)
+      } else {
+        assert.equal(resolved, undefined)
+      }
+      await probe.m.unmount()
+    }
+  })
+
   test('the held revision rides the next fetch; an unchanged reply keeps the painted data', async () => {
     vi.useFakeTimers()
     const mod = await fresh()
-    const probe = await mountSummary(mod, { range: 'all' })
+    const probe = await mountSummary(mod, { range: '30d' })
     const calls = stubRoutes((_call, index) => (index === 0 ? summaryValue() : { revision: 'r1', unchanged: true }))
     await advance(0)
     assert.equal(lastOf(probe.states).data?.summary.sessions, 2)
     mod.invalidation.invalidate('overview')
     await advance(250)
     assert.equal(calls.length, 2)
-    assert.deepEqual(calls[1]?.body, { part: 'summary', scope: { range: 'all' }, revision: 'r1' })
+    assert.deepEqual(calls[1]?.body, { part: 'summary', scope: { range: '30d' }, revision: 'r1' })
     const state = lastOf(probe.states)
     assert.equal(state.data?.summary.sessions, 2, 'the unchanged reply leaves the painted summary in place')
     assert.equal(state.revision, 'r1', 'the held revision survives the unchanged reply')
@@ -224,7 +275,7 @@ describe('useOverviewSummary', () => {
   test('invalidation coalesces into one refresh and only overview-carrying kinds trigger it', async () => {
     vi.useFakeTimers()
     const mod = await fresh()
-    const probe = await mountSummary(mod, { range: 'all' })
+    const probe = await mountSummary(mod, { range: '30d' })
     const calls = stubRoutes(() => summaryValue())
     await advance(0)
     assert.equal(calls.length, 1)
@@ -246,7 +297,7 @@ describe('useOverviewSummary', () => {
   test('polls while the document is visible and stays quiet while hidden', async () => {
     vi.useFakeTimers()
     const mod = await fresh()
-    const probe = await mountSummary(mod, { range: 'all' })
+    const probe = await mountSummary(mod, { range: '30d' })
     const calls = stubRoutes(() => summaryValue())
     await advance(0)
     assert.equal(calls.length, 1)
@@ -268,19 +319,19 @@ describe('useOverviewSummary', () => {
     vi.useFakeTimers()
     const mod = await fresh()
     const calls = stubServed(() => summaryValue())
-    const first = await mountSummary(mod, { range: 'all' })
+    const first = await mountSummary(mod, { range: '30d' })
     await advance(0)
     assert.equal(lastOf(first.states).data?.summary.sessions, 2)
     await first.m.unmount()
-    const second = await mountSummary(mod, { range: 'all' })
+    const second = await mountSummary(mod, { range: '30d' })
     await advance(0)
     assert.equal(calls.length, 2)
-    assert.deepEqual(calls[1]?.body, { part: 'summary', scope: { range: 'all' }, revision: null })
+    assert.deepEqual(calls[1]?.body, { part: 'summary', scope: { range: '30d' }, revision: null })
     assert.equal(lastOf(second.states).data?.summary.sessions, 2, 'the reopened panel paints instead of staying blank')
     await second.m.unmount()
   })
 
-  test('a scope switch posts cold and never keeps another scope\'s numbers', async () => {
+  test('a scope switch posts cold and each scope repaints its own numbers', async () => {
     vi.useFakeTimers()
     const mod = await fresh()
     const calls = stubServed(scope => summaryValue({
@@ -290,9 +341,9 @@ describe('useOverviewSummary', () => {
     const probe = await mountSummary(mod, { range: 'today' })
     await advance(0)
     assert.equal(lastOf(probe.states).data?.summary.sessions, 1)
-    await probe.update({ range: 'all' })
+    await probe.update({ range: '30d' })
     await advance(0)
-    assert.deepEqual(calls[1]?.body, { part: 'summary', scope: { range: 'all' }, revision: null })
+    assert.deepEqual(calls[1]?.body, { part: 'summary', scope: { range: '30d' }, revision: null })
     assert.equal(lastOf(probe.states).data?.summary.sessions, 3)
     await probe.update({ range: 'today' })
     await advance(0)
@@ -302,7 +353,7 @@ describe('useOverviewSummary', () => {
     await probe.m.unmount()
   })
 
-  test('a scope change drops the previous scope data while the new read is in flight', async () => {
+  test('a scope change keeps the previous scope data painted while the new read is in flight', async () => {
     vi.useFakeTimers()
     const mod = await fresh()
     const { releases } = stubDeferred()
@@ -311,13 +362,15 @@ describe('useOverviewSummary', () => {
     await act(async () => { releases[0]?.(summaryValue({ summary: summaryRaw({ sessions: 1 }) })) })
     await flush()
     assert.equal(lastOf(probe.states).data?.summary.sessions, 1)
-    await probe.update({ range: 'all' })
+    await probe.update({ range: '30d' })
     await advance(0)
-    assert.equal(lastOf(probe.states).data, null, 'the previous scope data is not painted under the new scope')
+    assert.equal(lastOf(probe.states).data?.summary.sessions, 1, 'the previous scope stays painted under the new scope')
     assert.equal(lastOf(probe.states).pending, true)
+    assert.equal(lastOf(probe.states).stale, true)
     await act(async () => { releases[1]?.(summaryValue({ summary: summaryRaw({ sessions: 3 }) })) })
     await flush()
     assert.equal(lastOf(probe.states).data?.summary.sessions, 3)
+    assert.equal(lastOf(probe.states).stale, false)
     await probe.m.unmount()
   })
 
@@ -327,7 +380,7 @@ describe('useOverviewSummary', () => {
     const { releases } = stubDeferred()
     const probe = await mountSummary(mod, { range: 'today' })
     await advance(0)
-    await probe.update({ range: 'all' })
+    await probe.update({ range: '30d' })
     await advance(0)
     assert.equal(releases.length, 2)
     await act(async () => { releases[0]?.(summaryValue({ summary: summaryRaw({ sessions: 1 }) })) })
@@ -345,7 +398,7 @@ describe('useOverviewSummary', () => {
     vi.useFakeTimers()
     const mod = await fresh()
     const calls = stubRoutes(() => summaryValue())
-    const disabled = await mountSummary(mod, { range: 'all' }, false)
+    const disabled = await mountSummary(mod, { range: '30d' }, false)
     await advance(0)
     assert.equal(lastOf(disabled.states).pending, false)
     assert.equal(lastOf(disabled.states).data, null)
@@ -356,10 +409,23 @@ describe('useOverviewSummary', () => {
     await scopeless.m.unmount()
   })
 
+  test('disabling a painted hook drops its payload', async () => {
+    vi.useFakeTimers()
+    const mod = await fresh()
+    stubRoutes(() => summaryValue())
+    const probe = await mountSummary(mod, { range: '30d' })
+    await advance(0)
+    assert.equal(lastOf(probe.states).data?.summary.sessions, 2)
+    await probe.update({ range: '30d' }, false)
+    await advance(0)
+    assert.equal(lastOf(probe.states).data, null)
+    await probe.m.unmount()
+  })
+
   test('an error keeps the painted data and raises the stale flag until the next success', async () => {
     vi.useFakeTimers()
     const mod = await fresh()
-    const probe = await mountSummary(mod, { range: 'all' })
+    const probe = await mountSummary(mod, { range: '30d' })
     stubRoutes(() => summaryValue())
     await advance(0)
     assert.equal(lastOf(probe.states).data?.summary.sessions, 2)
@@ -385,7 +451,7 @@ describe('useOverviewSummary', () => {
     for (const failure of ['http', 'envelope', 'malformed'] as const) {
       vi.useFakeTimers()
       const mod = await fresh()
-      const probe = await mountSummary(mod, { range: 'all' })
+      const probe = await mountSummary(mod, { range: '30d' })
       stubFailing(failure)
       await advance(0)
       const state = lastOf(probe.states)
@@ -397,7 +463,7 @@ describe('useOverviewSummary', () => {
     }
     vi.useFakeTimers()
     const mod = await fresh()
-    const probe = await mountSummary(mod, { range: 'all' })
+    const probe = await mountSummary(mod, { range: '30d' })
     vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ ok: true, value: null }) }))
     await advance(0)
     assert.equal(lastOf(probe.states).error, true, 'a null value reads as a failed read')
@@ -407,7 +473,7 @@ describe('useOverviewSummary', () => {
   test('a reply for another part leaves the summary unpainted', async () => {
     vi.useFakeTimers()
     const mod = await fresh()
-    const probe = await mountSummary(mod, { range: 'all' })
+    const probe = await mountSummary(mod, { range: '30d' })
     stubRoutes(() => daysValue())
     await advance(0)
     const state = lastOf(probe.states)
@@ -420,7 +486,7 @@ describe('useOverviewSummary', () => {
     vi.useFakeTimers()
     const mod = await fresh()
     const { bodies, releases } = stubDeferred()
-    const probe = await mountSummary(mod, { range: 'all' })
+    const probe = await mountSummary(mod, { range: '30d' })
     await advance(0)
     assert.equal(bodies.length, 1)
     mod.invalidation.invalidate('overview')
@@ -430,7 +496,7 @@ describe('useOverviewSummary', () => {
     await act(async () => { releases[0]?.(summaryValue({ revision: 'r1' })) })
     await flush()
     assert.equal(bodies.length, 2, 'the queued read fires right after the first settles')
-    assert.deepEqual(bodies[1], { part: 'summary', scope: { range: 'all' }, revision: 'r1' })
+    assert.deepEqual(bodies[1], { part: 'summary', scope: { range: '30d' }, revision: 'r1' })
     await act(async () => { releases[1]?.(summaryValue({ revision: 'r2' })) })
     await flush()
     assert.equal(lastOf(probe.states).revision, 'r2')
@@ -442,7 +508,7 @@ describe('useOverviewSummary', () => {
     const mod = await fresh()
     let release: ((value: unknown) => void) | null = null
     const calls = stubRoutes(() => new Promise<unknown>((resolve) => { release = resolve }))
-    const probe = await mountSummary(mod, { range: 'all' })
+    const probe = await mountSummary(mod, { range: '30d' })
     await advance(0)
     assert.equal(calls.length, 1)
     mod.invalidation.invalidate('overview')
@@ -459,7 +525,7 @@ describe('useOverviewSummary', () => {
     const mod = await fresh()
     let rejectLate: ((err: Error) => void) | null = null
     vi.stubGlobal('fetch', () => new Promise<never>((_resolve, reject) => { rejectLate = reject }))
-    const probe = await mountSummary(mod, { range: 'all' })
+    const probe = await mountSummary(mod, { range: '30d' })
     await advance(0)
     await probe.m.unmount()
     await act(async () => {
@@ -476,7 +542,7 @@ describe('useOverviewSummary', () => {
     const mod = await fresh()
     const states: ReturnType<typeof mod.source.useOverviewSummary>[] = []
     function Probe(): null {
-      states.push(mod.source.useOverviewSummary({ range: 'all' }, true))
+      states.push(mod.source.useOverviewSummary({ range: '30d' }, true))
       return null
     }
     const container = document.createElement('div')
@@ -596,212 +662,169 @@ describe('useOverviewTally', () => {
   })
 })
 
-describe('summary coverage auto-backfill', () => {
-  test('an incomplete coverage posts the backfill route after the bounded retry delay', async () => {
-    vi.useFakeTimers()
+describe('useOverviewProjects', () => {
+  test('posts the projects request and paints the scoped project totals', async () => {
     const mod = await fresh()
-    const backfills: Call[] = []
-    const calls = stubRoutes((call) => {
-      if (call.route === BACKFILL_ROUTE) {
-        backfills.push(call)
-        return undefined
-      }
-      return summaryValue({ summary: summaryRaw({ coverage: coverageOf({ complete: false, remaining: 2, covered: 1 }) }) })
+    const request: Omit<OverviewRequest, 'revision'> = { part: 'projects', scope: { coverage: 'active', day: '2026-11-01' } }
+    const calls = stubRoutes(() => projectsValue())
+    const probe = await mountProjects(mod, request)
+    await settle(5)
+    assert.deepEqual(calls, [{ route: OVERVIEW_ROUTE, body: { ...request, revision: null }, method: 'POST' }])
+    assert.deepEqual(lastOf(probe.states).data, {
+      projects: [{ key: 'w', tokens: 100, sessions: 2 }],
+      pricingReady: true,
     })
-    const probe = await mountSummary(mod, { range: 'all' })
-    await advance(0)
-    assert.equal(backfills.length, 0, 'the first paint arms no backfill before the read lands')
-    await advance(2_000)
-    assert.deepEqual(backfills.map(c => [c.route, c.method]), [[BACKFILL_ROUTE, 'POST']])
-    assert.equal(calls.filter(c => c.route === OVERVIEW_ROUTE).length, 1)
     await probe.m.unmount()
   })
 
-  test('a running pass waits for the poll, and an exhausted or failed corpus stops the loader', async () => {
-    vi.useFakeTimers()
+  test('malformed project rows are skipped; a null or disabled request never posts', async () => {
     const mod = await fresh()
-    let coverage = coverageOf({ complete: false, running: true, remaining: 2, covered: 1 })
-    let backfills = 0
-    stubRoutes((call) => {
-      if (call.route === BACKFILL_ROUTE) {
-        backfills++
-        return undefined
-      }
-      return summaryValue({ summary: summaryRaw({ coverage }) })
-    })
-    const probe = await mountSummary(mod, { range: 'all' })
-    await advance(0)
-    await advance(20_000)
-    assert.equal(backfills, 0, 'a running pass is left to finish')
-    coverage = coverageOf({ complete: false, remaining: 0, failed: 1, total: 3, covered: 2 })
-    mod.invalidation.invalidate('overview')
-    await advance(250)
-    await advance(20_000)
-    assert.equal(backfills, 0, 'an exhausted pass with failures does not loop')
-    coverage = coverageOf({ complete: false, remaining: 1, covered: 1 })
-    mod.invalidation.invalidate('overview')
-    await advance(250)
-    await advance(2_000)
-    assert.equal(backfills, 1, 'a later foldable pass requests a fresh run')
+    const calls = stubRoutes(() => projectsValue({
+      projects: [
+        { key: 'w', tokens: 100, sessions: 2 },
+        null,
+        { key: '', tokens: 1, sessions: 1 },
+        { key: 'x', tokens: -1, sessions: 1 },
+        { key: 'y', tokens: 1 },
+      ],
+    }))
+    const probe = await mountProjects(mod, { part: 'projects' })
+    await settle(5)
+    assert.deepEqual(lastOf(probe.states).data?.projects, [{ key: 'w', tokens: 100, sessions: 2 }])
+    const empty = await mountProjects(mod, null)
+    await settle(5)
+    assert.equal(calls.length, 1, 'a null request posts nothing')
+    const disabled = await mountProjects(mod, { part: 'projects' }, false)
+    await settle(5)
+    assert.equal(calls.length, 1, 'a disabled projects hook posts nothing')
+    await probe.m.unmount()
+    await empty.m.unmount()
+    await disabled.m.unmount()
+  })
+
+  test('a non-array projects payload reads as a malformed part', async () => {
+    const mod = await fresh()
+    stubRoutes(() => projectsValue({ projects: null }))
+    const probe = await mountProjects(mod, { part: 'projects' })
+    await settle(5)
+    assert.equal(lastOf(probe.states).data, null)
+    assert.equal(lastOf(probe.states).error, true)
     await probe.m.unmount()
   })
 
-  test('an unlisted corpus requests its first pass', async () => {
-    vi.useFakeTimers()
+  test('a reply for another part leaves the projects unpainted', async () => {
     const mod = await fresh()
-    let backfills = 0
-    stubRoutes((call) => {
-      if (call.route === BACKFILL_ROUTE) {
-        backfills++
-        return undefined
-      }
-      return summaryValue({ summary: summaryRaw({ coverage: coverageOf({ complete: false, remaining: 0, total: 0, covered: 0 }) }) })
-    })
-    const probe = await mountSummary(mod, { range: 'all' })
-    await advance(0)
-    await advance(2_000)
-    assert.equal(backfills, 1, 'an unlisted corpus posts the first pass')
-    await probe.m.unmount()
-  })
-
-  test('a failing backfill POST is swallowed and a complete coverage stops the loop', async () => {
-    vi.useFakeTimers()
-    const mod = await fresh()
-    let coverage = coverageOf({ complete: false, remaining: 1, covered: 1 })
-    let backfillAttempts = 0
-    stubRoutes((call) => {
-      if (call.route === BACKFILL_ROUTE) {
-        backfillAttempts++
-        throw new Error('route absent')
-      }
-      return summaryValue({ summary: summaryRaw({ coverage }) })
-    })
-    const probe = await mountSummary(mod, { range: 'all' })
-    await advance(0)
-    await advance(2_000)
-    assert.equal(backfillAttempts, 1, 'the rejected POST is swallowed')
-    await flush()
-    coverage = coverageOf()
-    mod.invalidation.invalidate('overview')
-    await advance(250)
-    await advance(60_000)
-    assert.equal(backfillAttempts, 1, 'a complete coverage never posts the backfill route again')
-    assert.equal(vi.getTimerCount(), 1, 'only the poll interval stays armed')
-    await probe.m.unmount()
-    assert.equal(vi.getTimerCount(), 0)
-  })
-
-  test('each coverage change arms the next backfill attempt, capped after ten', async () => {
-    vi.useFakeTimers()
-    const mod = await fresh()
-    const overviewCalls: Call[] = []
-    stubRoutes((call) => {
-      if (call.route === BACKFILL_ROUTE) return undefined
-      const callIndex = overviewCalls.length
-      overviewCalls.push(call)
-      return summaryValue({
-        summary: summaryRaw({
-          coverage: coverageOf({ complete: false, remaining: 20 - callIndex, covered: callIndex }),
-        }),
-      })
-    })
-    const probe = await mountSummary(mod, { range: 'all' })
-    await advance(0)
-    for (let i = 0; i < 9; i++) {
-      mod.invalidation.invalidate('overview')
-      await advance(250)
-    }
-    assert.equal(overviewCalls.length, 10, 'ten summary reads armed ten attempts')
-    mod.invalidation.invalidate('overview')
-    await advance(250)
-    assert.equal(overviewCalls.length, 11)
-    await advance(60_000)
-    await probe.m.unmount()
-  })
-
-  test('non-progress coverage churn still caps the backfill budget', async () => {
-    vi.useFakeTimers()
-    const mod = await fresh()
-    let calls = 0
-    let backfills = 0
-    stubRoutes((call) => {
-      if (call.route === BACKFILL_ROUTE) {
-        backfills++
-        return undefined
-      }
-      calls++
-      const running = calls % 2 === 0
-      return summaryValue({ summary: summaryRaw({ coverage: coverageOf({ complete: false, remaining: 5, covered: 2, running }) }) })
-    })
-    const probe = await mountSummary(mod, { range: 'all' })
-    await advance(0)
-    for (let i = 0; i < 40; i++) {
-      mod.invalidation.invalidate('overview')
-      await advance(250)
-      await advance(20_000)
-    }
-    assert.ok(backfills > 0 && backfills <= 10, 'the attempt budget bounds the loader')
-    const settled = backfills
-    for (let i = 0; i < 10; i++) {
-      mod.invalidation.invalidate('overview')
-      await advance(250)
-      await advance(20_000)
-    }
-    assert.equal(backfills, settled, 'a stagnant corpus stops at the attempt budget')
-    await probe.m.unmount()
-  })
-
-  test('coverage progress refills the attempt budget so a slow corpus can finish', async () => {
-    vi.useFakeTimers()
-    const mod = await fresh()
-    let calls = 0
-    let backfills = 0
-    stubRoutes((call) => {
-      if (call.route === BACKFILL_ROUTE) {
-        backfills++
-        return undefined
-      }
-      calls++
-      return summaryValue({ summary: summaryRaw({ coverage: coverageOf({ complete: false, remaining: 30 - calls, covered: calls }) }) })
-    })
-    const probe = await mountSummary(mod, { range: 'all' })
-    await advance(0)
-    for (let i = 0; i < 15; i++) {
-      mod.invalidation.invalidate('overview')
-      await advance(250)
-      await advance(20_000)
-    }
-    assert.ok(backfills >= 14, `progress keeps the loader going (${backfills} backfills)`)
-    await probe.m.unmount()
-  })
-
-  test('a complete coverage resets the attempt counter so a later incomplete run starts over', async () => {
-    vi.useFakeTimers()
-    const mod = await fresh()
-    let coverage = coverageOf({ complete: false, remaining: 1, covered: 1 })
-    let backfills = 0
-    stubRoutes((call) => {
-      if (call.route === BACKFILL_ROUTE) {
-        backfills++
-        return undefined
-      }
-      return summaryValue({ summary: summaryRaw({ coverage }) })
-    })
-    const probe = await mountSummary(mod, { range: 'all' })
-    await advance(0)
-    await advance(2_000)
-    assert.equal(backfills, 1)
-    coverage = coverageOf()
-    mod.invalidation.invalidate('overview')
-    await advance(250)
-    coverage = coverageOf({ complete: false, remaining: 3, covered: 0 })
-    mod.invalidation.invalidate('overview')
-    await advance(250)
-    await advance(2_000)
-    assert.equal(backfills, 2, 'the reopened coverage posts again with a fresh attempt counter')
+    stubRoutes(() => summaryValue())
+    const probe = await mountProjects(mod, { part: 'projects' })
+    await settle(5)
+    assert.equal(lastOf(probe.states).data, null)
     await probe.m.unmount()
   })
 })
+
+describe('summary coverage host continuation', () => {
+  test('retrying posts one backfill pass and refreshes the overview', async () => {
+    const mod = await fresh()
+    const calls = stubRoutes(() => summaryValue())
+    const kinds: string[] = []
+    mod.invalidation.subscribeInvalidations((event) => { kinds.push(event.kind) })
+    await mod.source.retryBackfill()
+    assert.deepEqual(calls, [{ route: BACKFILL_ROUTE, body: {}, method: 'POST' }])
+    assert.deepEqual(kinds, ['overview'], 'the retried pass repaints the panel')
+  })
+
+  test('a retry refreshes the overview even when the route fails', async () => {
+    const mod = await fresh()
+    vi.stubGlobal('fetch', async () => { throw new Error('offline') })
+    const kinds: string[] = []
+    mod.invalidation.subscribeInvalidations((event) => { kinds.push(event.kind) })
+    await mod.source.retryBackfill()
+    assert.deepEqual(kinds, ['overview'])
+  })
+
+  test('coverage decodes bounded failure detail and drops unusable entries', () => {
+    const many = Array.from({ length: 70 }, (_, index) => ({ id: `s${index}`, reason: 'boom' }))
+    const decoded = overviewValueOf(summaryValue({
+      summary: summaryRaw({ coverage: coverageOf({ complete: false, failed: 70, failedSessions: many }) }),
+    }))
+    assert.ok(decoded !== null && 'summary' in decoded)
+    assert.equal(decoded.summary.coverage.failedSessions?.length, 64, 'the client cap bounds the list')
+    const hostile = overviewValueOf(summaryValue({
+      summary: summaryRaw({
+        coverage: {
+          ...BASE_COVERAGE,
+          failed: 1,
+          failedSessions: [{ id: 'a', reason: 'boom' }, null, { id: 7, reason: 'x' }, { id: 'b' }, { id: 'c', reason: '' }],
+        },
+      }),
+    }))
+    assert.ok(hostile !== null && 'summary' in hostile)
+    assert.deepEqual(hostile.summary.coverage.failedSessions, [{ id: 'a', reason: 'boom' }])
+  })
+
+  test('incomplete coverage re-reads overview without posting backfill', async () => {
+    vi.useFakeTimers()
+    const mod = await fresh()
+    const calls = stubRoutes(() => summaryValue({
+      summary: summaryRaw({ coverage: coverageOf({ complete: false, remaining: 2, covered: 1 }) }),
+    }))
+    const probe = await mountSummary(mod, { range: '30d' })
+    await advance(0)
+    assert.equal(calls.filter(call => call.route === OVERVIEW_ROUTE).length, 1)
+    await advance(1_000)
+    await advance(250)
+    assert.equal(calls.filter(call => call.route === OVERVIEW_ROUTE).length, 2)
+    assert.equal(calls.filter(call => call.route === BACKFILL_ROUTE).length, 0)
+    await probe.m.unmount()
+  })
+
+  test('hidden documents do not issue coverage follow-up reads', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const mod = await fresh()
+    const calls = stubRoutes(() => summaryValue({
+      summary: summaryRaw({ coverage: coverageOf({ complete: false, remaining: 2, covered: 1 }) }),
+    }))
+    const probe = await mountSummary(mod, { range: '30d' })
+    await advance(0)
+    await advance(2_000)
+    assert.equal(calls.filter(call => call.route === OVERVIEW_ROUTE).length, 1)
+    await probe.m.unmount()
+  })
+
+  test('complete coverage stops the follow-up loop and leaves the normal poll', async () => {
+    vi.useFakeTimers()
+    const mod = await fresh()
+    let coverage = coverageOf({ complete: false, remaining: 1, covered: 1 })
+    const calls = stubRoutes(() => summaryValue({ summary: summaryRaw({ coverage }) }))
+    const probe = await mountSummary(mod, { range: '30d' })
+    await advance(0)
+    coverage = coverageOf()
+    mod.invalidation.invalidate('overview')
+    await advance(250)
+    const reads = calls.filter(call => call.route === OVERVIEW_ROUTE).length
+    await advance(1_250)
+    assert.equal(calls.filter(call => call.route === OVERVIEW_ROUTE).length, reads)
+    assert.equal(calls.filter(call => call.route === BACKFILL_ROUTE).length, 0)
+    await probe.m.unmount()
+  })
+
+  test('non-progress coverage follow-ups are bounded and back off', async () => {
+    vi.useFakeTimers()
+    const mod = await fresh()
+    const calls = stubRoutes(() => summaryValue({
+      summary: summaryRaw({ coverage: coverageOf({ complete: false, remaining: 2, covered: 1 }) }),
+    }))
+    const probe = await mountSummary(mod, { range: '30d' })
+    await advance(0)
+    await advance(200_000)
+    const reads = calls.filter(call => call.route === OVERVIEW_ROUTE).length
+    assert.ok(reads > 1 && reads <= 18, `bounded retries plus normal polls (${reads})`)
+    assert.equal(calls.filter(call => call.route === BACKFILL_ROUTE).length, 0)
+    await probe.m.unmount()
+  })
+})
+
 })
 
 describe('overviewSupport', () => {
@@ -872,8 +895,7 @@ describe('overview current-session seat', () => {
 })
 
 describe('overview range windows', () => {
-  test('range windows start at midnight, the period floor or never', () => {
-    assert.deepEqual(rangeWindowOf('all', NOW), { start: null, end: null })
+  test('range windows start at midnight or the period floor', () => {
     assert.deepEqual(rangeWindowOf('today', NOW), { start: new Date(NOW).setHours(0, 0, 0, 0), end: null })
     assert.deepEqual(rangeWindowOf('7d', NOW), { start: NOW - 7 * 86_400_000, end: null })
     assert.deepEqual(rangeWindowOf('30d', NOW), { start: NOW - 30 * 86_400_000, end: null })

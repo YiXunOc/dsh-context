@@ -27,6 +27,7 @@ const surfaceNodeSchema = z.object({
   err: z.boolean().optional(),
   skill: z.string().optional(),
   calls: z.array(z.string()).optional(),
+  agent: z.string().optional(),
 }).strict()
 
 const systemPromptNodeSchema = z.object({
@@ -65,6 +66,7 @@ const contextEventSchema = z.object({
   count: z.number().optional(),
   sub: z.string().optional(),
   name: z.string().optional(),
+  agent: z.string().optional(),
   detail: z.string().optional(),
   from: z.string().optional(),
   to: z.string().optional(),
@@ -212,6 +214,8 @@ const countsSchema = z.object({
   compactions: z.number().int().nonnegative(),
   prunes: z.number().int().nonnegative(),
   skills: z.number().int().nonnegative().optional(),
+  events: z.number().int().nonnegative().optional(),
+  modelSwitches: z.number().int().nonnegative().optional(),
 }).strict()
 
 const lastSchema = z.object({
@@ -317,9 +321,11 @@ const timelineStateSchema = z.object({
   totals: z.object({
     turns: z.number().int().nonnegative(),
     steps: z.number().int().nonnegative(),
+    events: z.number().int().nonnegative(),
     injects: z.number().int().nonnegative(),
     compactions: z.number().int().nonnegative(),
     prunes: z.number().int().nonnegative(),
+    modelSwitches: z.number().int().nonnegative(),
     skills: z.record(z.string(), z.literal(true)),
     lastTurn: z.number().optional(),
   }).strict().optional(),
@@ -349,6 +355,11 @@ const timelineStateSchema = z.object({
     argsRaw: z.string().optional(),
     transport: z.literal(true).optional(),
   }).strict()),
+  agents: z.record(z.string(), z.object({
+    catalogName: z.string().optional(),
+    memberName: z.string().optional(),
+    catalogLabel: z.string().optional(),
+  }).strict()).optional(),
   pendingShadowedSeqs: z.array(z.number()).optional(),
   pendingShadowEventSeq: z.number().optional(),
   detailRev: z.number().int().nonnegative().optional(),
@@ -368,7 +379,7 @@ const timelineStateSchema = z.object({
   commandCallsOverflow: z.boolean().optional(),
 }) as unknown as z.ZodType<TimelineState>
 
-export const TIMELINE_STATE_VERSION = 42
+export const TIMELINE_STATE_VERSION = 45
 
 export function createContextTimelineDefinition(
   config: Config,

@@ -146,6 +146,12 @@ export interface TimelineEvent {
   surfaceOp?: unknown
 }
 
+export interface AgentAlias {
+  catalogName?: string
+  memberName?: string
+  catalogLabel?: string
+}
+
 export interface TimelineState {
   surface: SurfaceNode[]
   sums: Record<Category, number>
@@ -199,6 +205,7 @@ export interface TimelineState {
   programTally?: Record<string, number>
   commandCalls?: string[]
   commandCallsOverflow?: boolean
+  agents?: Record<string, AgentAlias>
   pendingCodeCmds?: Record<string, CommandStateRecord[]>
   pendingCodeOps?: Record<string, FileOpRecord[]>
   pendingCodeStarts?: Record<string, number>
@@ -361,6 +368,7 @@ export function noteCommandCall(st: TimelineState, callId: string): void {
 export function trimHeadState(st: TimelineState): void {
   if (st.requests.length > 2) st.requests = st.requests.slice(-2)
   if (st.events.length > 0) st.events = []
+  if (st.agents !== undefined) delete st.agents
   if (st.commands.length > 0) st.commands = st.commands.filter(rec => rec.status === 'running').slice(-16)
   if (st.fileOps.length > 0) st.fileOps = []
   if (st.spans.length > 0) st.spans = []
@@ -378,15 +386,17 @@ export const TALLY_NAME_CHARS_MAX = 120
 export interface CumulativeTotals {
   turns: number
   steps: number
+  events: number
   injects: number
   compactions: number
   prunes: number
+  modelSwitches: number
   skills: Record<string, true>
   lastTurn?: number
 }
 
 function emptyTotals(): CumulativeTotals {
-  return { turns: 0, steps: 0, injects: 0, compactions: 0, prunes: 0, skills: {} }
+  return { turns: 0, steps: 0, events: 0, injects: 0, compactions: 0, prunes: 0, modelSwitches: 0, skills: {} }
 }
 
 function ownedTotals(st: TimelineState): CumulativeTotals {
@@ -410,6 +420,19 @@ export function countCompaction(st: TimelineState, kind: 'compaction' | 'prune')
   if (kind === 'compaction') totals.compactions += 1
   else totals.prunes += 1
   st.totals = totals
+}
+
+export function countModelSwitch(st: TimelineState): void {
+  const totals = ownedTotals(st)
+  totals.modelSwitches += 1
+  st.totals = totals
+}
+
+export function pushEvent(st: TimelineState, record: ContextEventRecord): void {
+  const totals = ownedTotals(st)
+  totals.events += 1
+  st.totals = totals
+  st.events.push(record)
 }
 
 export function noteTurn(st: TimelineState, turn: number | undefined): void {

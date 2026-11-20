@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import { describe, test, vi } from 'vitest'
 import { makeContextBrowser, stepStampOf } from '../../../src/client/components/browser'
 import { makeStackedBar } from '../../../src/client/components/stackedBar'
+import { CATS } from '../../../src/client/categories'
 import { type ContextHeaders, type RequestRecord, type HeaderEpochContent, type SurfaceNode } from '../../../src/shared/types'
 import { createContextSettings } from '../../../src/client/settings'
 import { click, flush, hover, mount, query, queryAll, surfaceNode, text, unhover, type Mounted } from '../helpers/kit'
-import { Browser, ROW, catRow, elemRows, kit, pickStep, props, req, tl, withEpochContent, silenceFetchWarn } from './browserHarness'
+import { Browser, ROW, catRow, elemRows, kit, pickStep, pickValue, pickLabels, props, req, tl, withEpochContent, silenceFetchWarn } from './browserHarness'
 import { headersOf, type ConversationNodeLike } from '../../../src/client/services'
 
 describe('browserLiveSurface', () => {
@@ -47,9 +48,8 @@ describe('ContextBrowser live surface', () => {
     const stepBtn = baseBtns.find(b => text(b) === 'prev step')
     assert.ok(stepBtn !== undefined && stepBtn.className.includes('lc-gran-on'), 'step baseline is the default')
     assert.ok(baseBtns.some(b => text(b) === 'prev turn' && !b.className.includes('lc-gran-on')))
-    const sel = query<HTMLSelectElement>(m.container, 'select.lc-br-pick')
-    assert.equal(sel.value, 'live')
-    const options = queryAll(sel, 'option').map(o => text(o))
+    assert.equal(pickValue(m), 'live')
+    const options = await pickLabels(m)
     assert.equal(options.length, 4, 'live + one option per request')
     assert.equal(options[0], 'Live')
     assert.equal(options[3], 'T1 · S0', 'options carry the compact step label without a time suffix')
@@ -64,6 +64,10 @@ describe('ContextBrowser live surface', () => {
     assert.equal(text(query(liveUserCat, '.lc-br-tdelta')), '+50')
     await clickDeltaBase(m, 'prev step')
     assert.equal(queryAll(m.container, '.lc-br-cat-row').length, 7)
+    const cats = queryAll(m.container, '.lc-br-cat')
+    for (const [index, c] of CATS.entries()) {
+      assert.equal(cats[index].style.getPropertyValue('--lc-cat-hue'), c.color, 'category rows carry their cat color as the tint hue')
+    }
     assert.ok(text(catRow(m, 'user')).includes('1 Items'))
     assert.ok(queryAll(m.container, '.lc-br-cat')[ROW.inject].className.includes('lc-br-cat-empty'), 'empty category is marked')
     await pickStep(m, '7')
@@ -255,7 +259,7 @@ describe('ContextBrowser live surface', () => {
     assert.ok(liveMeta.includes('Actual 700'))
     await m.update(h(Browser, props({ data, previewSeq: null, pinSeq: 999 })))
     assert.ok(text(query(m.container, '.lc-br-meta')).includes('Live · Next Request'))
-    assert.equal(query<HTMLSelectElement>(m.container, 'select.lc-br-pick').value, 'live')
+    assert.equal(pickValue(m), 'live')
     await m.unmount()
   })
 

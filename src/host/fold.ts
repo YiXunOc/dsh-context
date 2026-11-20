@@ -13,7 +13,7 @@ import {
   isInjection,
   toolCallNames,
 } from './pricing'
-import type { ContentBlock, MessageSource } from './pricing'
+import type { MessageSource } from './pricing'
 import { deriveEventMessage } from '@deepseek-ai/dsh-session'
 import { firstTokenTimeOfStream, replaceRangeOf, streamTimingOf } from './logShapes'
 import type { DecodeSpan } from './logShapes'
@@ -31,9 +31,10 @@ import {
   setCommand,
   tallyRun,
 } from './foldCommands'
-import { TALLY_NAME_CHARS_MAX, TALLY_NAMES_MAX, countCompaction, countInject, countStep, countTurnRuns, noteCommandCall, noteSkillName, noteTurn, trimState } from './foldState'
+import { TALLY_NAME_CHARS_MAX, TALLY_NAMES_MAX, countCompaction, countInject, countModelSwitch, countStep, countTurnRuns, noteCommandCall, noteSkillName, noteTurn, pushEvent, trimState } from './foldState'
 import { slimSurfaceNode } from './foldState'
 import type { CommandStateRecord, TimelineEvent, TimelineState } from './foldState'
+import { agentOfInjection, applyAgentAliasEvent, messageOf, skillNameOf, type MessageLike } from './foldInjections'
 import { accumulateCost, addDecodeSpan, bumpToolTotals, carveWindows, durOf, ensureTiming, idleGapWindows, mergeWindows, tokenCountOf } from './foldMetering'
 import type { UsageLike } from './foldMetering'
 
@@ -164,34 +165,6 @@ function removeSurfaceSeqs(st: TimelineState, claimed: ReadonlySet<number>, gone
 }
 
 type SurfaceEventLike = Pick<TimelineEvent, 'seq' | 'time' | 'surfaceOp'>
-
-interface MessageLike {
-  content?: ContentBlock[]
-  source?: MessageSource
-  isError?: unknown
-}
-
-function messageOf(data: Record<string, unknown> | undefined): MessageLike | null {
-  const message = data?.message
-  return message !== null && typeof message === 'object' ? message : null
-}
-
-function firstFullText(blocks: unknown): string {
-  if (!Array.isArray(blocks)) return ''
-  for (const item of blocks) {
-    if (item === null || typeof item !== 'object') continue
-    const block = item as ContentBlock
-    if (block.type === 'text' && typeof block.text === 'string' && block.text !== '') return block.text
-  }
-  return ''
-}
-
-export function skillNameOf(msg: unknown): string {
-  const content = msg !== null && typeof msg === 'object' ? (msg as MessageLike).content : undefined
-  const text = firstFullText(content)
-  const match = text.match(/<skill_content\s+name="([^"]+)"/)
-  return match === null ? '' : match[1]
-}
 
 function applySurface(
   st: TimelineState,
@@ -324,7 +297,8 @@ const CLONE_ALL: readonly CloneKey[] = ['surface', 'sums', 'requests', 'events',
 const STEP_BEATS_MAX = 1024
 
 export function applyTimeline(state: TimelineState, event: TimelineEvent, bounds: FoldBounds): TimelineState {
-  if (state.stepStart === undefined || state.stepBeatsFull === true
+  if (event.type === 'subagent/catalog' || event.type === 'team/member'
+    || state.stepStart === undefined || state.stepBeatsFull === true
     || !Number.isFinite(event.time) || event.time < 0) {
     return applyTimelineEvent(state, event, bounds)
   }
@@ -386,7 +360,8 @@ function applyTimelineEvent(state: TimelineState, event: TimelineEvent, bounds: 
           delete s.maxOutputTokens
         }
         if ((data?.reason === 'change' || data?.reason === 'resume') && s.model && s.lastModel && s.model !== s.lastModel) {
-          s.events.push({ seq: event.seq, time: event.time, kind: 'model', from: s.lastModel, to: s.model })
+          pushEvent(s, { seq: event.seq, time: event.time, kind: 'model', from: s.lastModel, to: s.model })
+          countModelSwitch(s)
           bumpDetailRev(s)
         }
         if (s.model) s.lastModel = s.model
@@ -700,6 +675,12 @@ function applyTimelineEvent(state: TimelineState, event: TimelineEvent, bounds: 
         else delete s.stepApprovals
         break
       }
+      case 'subagent/catalog':
+      case 'team/member': {
+        const applied = applyAgentAliasEvent(state, event.type, data)
+        if (applied !== undefined) st = applied
+        break
+      }
       case 'user/message':
       case 'developer/message': {
         const developer = event.type === 'developer/message'
@@ -717,6 +698,11 @@ function applyTimelineEvent(state: TimelineState, event: TimelineEvent, bounds: 
             form: typeof source?.form === 'string' && source.form !== '' ? source.form : 'context',
             tokens: node.tokens,
           }
+          const agent = agentOfInjection(source, msg?.content, state)
+          if (agent !== undefined) {
+            rec.agent = agent
+            node.agent = agent
+          }
           if (source?.kind === 'skill-invocation') {
             rec.sub = 'skill'
             rec.name = typeof source.name === 'string' ? source.name : '?'
@@ -730,7 +716,7 @@ function applyTimelineEvent(state: TimelineState, event: TimelineEvent, bounds: 
               rec.detail = source.summary
             }
           }
-          s.events.push(rec)
+          pushEvent(s, rec)
           countInject(s)
           if (rec.sub === 'skill' && typeof rec.name === 'string') noteSkillName(s, rec.name)
         } else {
@@ -835,7 +821,7 @@ function applyTimelineEvent(state: TimelineState, event: TimelineEvent, bounds: 
             s.sums.tool -= node.tokens
             node.cat = 'skill'
             s.sums.skill += node.tokens
-            s.events.push({ seq: event.seq, time: event.time, kind: 'inject', form: 'instructions', sub: 'skill', name, tokens: node.tokens })
+            pushEvent(s, { seq: event.seq, time: event.time, kind: 'inject', form: 'instructions', sub: 'skill', name, tokens: node.tokens })
             countInject(s)
             noteSkillName(s, name)
             if (bounds.headOnly === true) {
@@ -959,7 +945,7 @@ function applyTimelineEvent(state: TimelineState, event: TimelineEvent, bounds: 
       case 'plan/mode': {
         if (data && typeof data.active === 'boolean') {
           const s = ensure(['events'])
-          s.events.push({ seq: event.seq, time: event.time, kind: 'mode', name: data.active ? 'plan.on' : 'plan.off' })
+          pushEvent(s, { seq: event.seq, time: event.time, kind: 'mode', name: data.active ? 'plan.on' : 'plan.off' })
           bumpDetailRev(s)
         }
         break
@@ -973,7 +959,7 @@ function applyTimelineEvent(state: TimelineState, event: TimelineEvent, bounds: 
           s.pendingShadowEventSeq = event.seq
         }
         countCompaction(s, event.type === 'compaction/summary' ? 'compaction' : 'prune')
-        s.events.push({
+        pushEvent(s, {
           seq: event.seq,
           time: event.time,
           kind: event.type === 'compaction/summary' ? 'compaction' : 'prune',
@@ -998,6 +984,7 @@ function applyTimelineEvent(state: TimelineState, event: TimelineEvent, bounds: 
   return state
 }
 
+export { skillNameOf }
 export { createTimelineState, trimToLastTurns } from './foldState'
 export type { TimelineEvent, TimelineState } from './foldState'
 export { addBilledUsage, isBeijingPeak, tokenCountOf } from './foldMetering'
