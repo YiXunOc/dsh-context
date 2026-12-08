@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import assert from 'node:assert/strict'
 import { afterEach, describe, test, vi } from 'vitest'
 import { type OverviewRequest, type OverviewScope } from '../../src/shared/types'
+import { dayKeyOf, shiftDayKey, startOfDayKey } from '../../src/shared/days'
 import { cleanupMounts, flush, mount, settle, type Mounted } from './helpers/kit'
 import { BASE_COVERAGE, coverageOf, daysValue, pageValue, projectsValue, summaryRaw, summaryValue, tallyValue } from './helpers/overviewWire'
 import { currentSessionOf, projectOf, UNGROUPED_KEY } from '../../src/client/overviewModel'
@@ -573,9 +574,25 @@ describe('useOverviewDays', () => {
     assert.deepEqual(state.data, {
       days: [{ key: '2026-09-16', tokens: 10, sessions: 1, costUsd: 0.1 }],
       pricingReady: true,
+      today: '2026-09-16',
     })
     assert.equal(state.pending, false)
     await probe.m.unmount()
+  })
+
+  test('a days reply keeps a walkable host day key and refuses an unwalkable one', () => {
+    const decoded = overviewValueOf(daysValue())
+    assert.ok(decoded !== null && 'days' in decoded)
+    assert.equal(decoded.today, '2026-09-16')
+    const malformed = overviewValueOf(daysValue({ today: '2026-9-16' }))
+    assert.ok(malformed !== null && 'days' in malformed)
+    assert.equal(malformed.today, null, 'a key the day helpers cannot walk never becomes the axis')
+    const impossible = overviewValueOf(daysValue({ today: '2026-02-31' }))
+    assert.ok(impossible !== null && 'days' in impossible)
+    assert.equal(impossible.today, null, 'a date that does not exist never becomes the axis')
+    const absent = overviewValueOf(daysValue({ today: undefined }))
+    assert.ok(absent !== null && 'days' in absent)
+    assert.equal(absent.today, null)
   })
 
   test('a reply for another part leaves the days unpainted; a disabled hook never posts', async () => {
@@ -895,10 +912,11 @@ describe('overview current-session seat', () => {
 })
 
 describe('overview range windows', () => {
-  test('range windows start at midnight or the period floor', () => {
-    assert.deepEqual(rangeWindowOf('today', NOW), { start: new Date(NOW).setHours(0, 0, 0, 0), end: null })
-    assert.deepEqual(rangeWindowOf('7d', NOW), { start: NOW - 7 * 86_400_000, end: null })
-    assert.deepEqual(rangeWindowOf('30d', NOW), { start: NOW - 30 * 86_400_000, end: null })
+  test('range windows start at local midnight, so each preset covers exactly its day count', () => {
+    const today = dayKeyOf(NOW) ?? ''
+    assert.deepEqual(rangeWindowOf('today', NOW), { start: startOfDayKey(today), end: null })
+    assert.deepEqual(rangeWindowOf('7d', NOW), { start: startOfDayKey(shiftDayKey(today, -6) ?? ''), end: null })
+    assert.deepEqual(rangeWindowOf('30d', NOW), { start: startOfDayKey(shiftDayKey(today, -29) ?? ''), end: null })
   })
 
   test('day ranges order both ends and reject unreadable keys', () => {

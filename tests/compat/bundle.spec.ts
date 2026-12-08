@@ -128,9 +128,22 @@ describe.skipIf(staging.artifactsMissing())('bundle smoke — the built lib/clie
     }
   })
 
-  test('registrations: bilingual dictionaries, six slots, the /context trigger source', () => {
+  test('below-fold list rows keep their laid-out height, so a repaint cannot move the page anchor', () => {
+    const css = styleTags().map(tag => tag.textContent).join('\n')
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(match => [match[1], match[2]] as const)
+    for (const className of ['.lc-event', '.lc-fa-row', '.lc-cmd-row']) {
+      const owner = new RegExp(className.replaceAll('.', '\\.') + '(?![-\\w])')
+      const touching = rules.filter(([selector]) => owner.test(selector))
+      assert.ok(touching.some(([, body]) => body.includes('display:flex')), `styles carry the ${className} row rule`)
+      for (const [selector, body] of touching) {
+        assert.ok(!body.includes('content-visibility'), `${selector.trim()} never skips its layout`)
+      }
+    }
+  })
+
+  test('registrations: bilingual dictionaries, seven slots, the /context trigger source', () => {
     assert.ok(state.dicts.get('dsh-context')?.zh && state.dicts.get('dsh-context')?.en, 'bilingual dictionaries registered')
-    assert.equal(state.slots.length, 6, 'view tabs + assistant action + input overlay + insight page and sidebar entry slots')
+    assert.equal(state.slots.length, 7, 'view tabs + assistant action + Session panel section + input overlay + insight page and sidebar entry slots')
     assert.equal(state.slots[0]?.[0], 'conversation.view')
     assert.equal(state.slots[0]?.[1].order, 20)
     assert.equal(state.slots[0]?.[1].label?.(), '上下文', 'tab label localized')
@@ -139,15 +152,19 @@ describe.skipIf(staging.artifactsMissing())('bundle smoke — the built lib/clie
     assert.equal(state.slots[1]?.[1].label?.(), '编队', 'fleet tab label localized')
     assert.equal(state.slots[2]?.[0], 'conversation.chat.assistant-actions')
     assert.equal(state.slots[2]?.[1].id, 'context-jump', 'jump action rides its own slot id')
-    assert.equal(state.slots[3]?.[0], 'conversation.input.overlay')
-    const overlayInject = state.slots[3]?.[1].inject
+    assert.equal(state.slots[3]?.[0], 'conversation.session.panel.section')
+    assert.equal(state.slots[3]?.[1].id, 'dsh-context', 'the section uses the plugin id')
+    assert.equal(state.slots[3]?.[1].order, 10, 'the section sits below Environment')
+    assert.equal(state.slots[3]?.[1].label?.(), '上下文', 'section title localized')
+    assert.equal(state.slots[4]?.[0], 'conversation.input.overlay')
+    const overlayInject = state.slots[4]?.[1].inject
     const overlayHooks = overlayInject?.('s1') as { hooks: { contextModal: { getSnapshot: unknown } } } | undefined
     assert.equal(typeof overlayHooks?.hooks.contextModal.getSnapshot, 'function', 'overlay hooks carry the modal store')
-    assert.equal(state.slots[4]?.[0], 'main', 'the insight page rides the layout\'s keyed main seat')
-    assert.equal(state.slots[4]?.[1].key, 'dsh-context', 'the page panel key is the plugin id')
-    assert.equal(state.slots[5]?.[0], 'sidebar.panellist', 'the insight entry rides the sidebar panel list')
-    assert.equal(state.slots[5]?.[1].id, 'dsh-context', 'the entry id addresses the main panel')
-    assert.equal(state.slots[5]?.[1].label?.(), '上下文洞察', 'the entry label localized')
+    assert.equal(state.slots[5]?.[0], 'main', 'the insight page rides the layout\'s keyed main seat')
+    assert.equal(state.slots[5]?.[1].key, 'dsh-context', 'the page panel key is the plugin id')
+    assert.equal(state.slots[6]?.[0], 'sidebar.panellist', 'the insight entry rides the sidebar panel list')
+    assert.equal(state.slots[6]?.[1].id, 'dsh-context', 'the entry id addresses the main panel')
+    assert.equal(state.slots[6]?.[1].label?.(), '上下文洞察', 'the entry label localized')
     assert.equal(state.sources.length, 1, '/context trigger source registered')
     assert.equal(state.sources[0]?.trigger, '/', 'trigger is the slash')
   })
@@ -197,12 +214,25 @@ describe('supported-set lockstep', () => {
   test('engines.dsh and the dsh peer floors admit every floor release and its line finals, and refuse the dropped 0.1.7 line', () => {
     const finals = versions.map(version => version.replace(/-(?:alpha|beta|rc)(?:\.\d+)?$/, ''))
     for (const range of [manifest.engines.dsh, ...['@deepseek-ai/dsh-client-ui-primitives', '@deepseek-ai/dsh-session'].map(name => manifest.peerDependencies[name])]) {
-      for (const version of [...versions, ...finals, '0.2.2-alpha.3']) {
+      for (const version of [...versions, ...finals, '0.2.2-alpha.3', '0.2.3-alpha.3']) {
         assert.ok(satisfies(version, range), `${version} inside ${range}`)
       }
       for (const refused of ['0.1.7', '0.1.7-rc.2', '0.2.0-rc.1']) {
         assert.equal(satisfies(refused, range), false, `${refused} outside ${range}`)
       }
+    }
+  })
+
+  test('the React peer admits each supported shell major', () => {
+    for (const name of ['react', 'react-dom'] as const) {
+      const range = manifest.peerDependencies[name]
+      for (const version of ['18.3.1', '19.3.1']) {
+        assert.ok(satisfies(version, range), `${version} inside ${range}`)
+      }
+      for (const refused of ['17.0.2', '20.0.0']) {
+        assert.equal(satisfies(refused, range), false, `${refused} outside ${range}`)
+      }
+      assert.equal(satisfies('19.3.1', manifest.devDependencies[name]), false, `the ${name} test tree stays on 18`)
     }
   })
 

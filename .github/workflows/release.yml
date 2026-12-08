@@ -56,7 +56,7 @@ jobs:
             refs/tags/dsh-v0.2.0-rc.2:refs/tags/dsh-v0.2.0-rc.2 \
             refs/tags/dsh-v0.2.1-rc.2:refs/tags/dsh-v0.2.1-rc.2 \
             refs/tags/dsh-v0.2.2-rc.1:refs/tags/dsh-v0.2.2-rc.1 \
-            refs/tags/dsh-v0.2.2-rc.3:refs/tags/dsh-v0.2.2-rc.3
+            refs/tags/dsh-v0.2.3-alpha.4:refs/tags/dsh-v0.2.3-alpha.4
 
       - name: Test
         run: DSH_REPO="$PWD/.tmp/dsh-repo" pnpm test
@@ -74,3 +74,8 @@ jobs:
       # token for a short-lived publish credential and attaches provenance automatically.
       - name: Publish to npm
         run: npm publish
+
+      # Best effort only: jsDelivr caches the main-branch feed for up to 12 h; a failed purge must never fail a release.
+      - name: Purge jsDelivr cache
+        continue-on-error: true
+        run: curl -fsS "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/data/recoms.json"

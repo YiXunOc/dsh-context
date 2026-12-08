@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { describe, test, afterAll, beforeAll, vi } from 'vitest'
 import { type CatFocus, type ContextBrowserProps } from '../../../src/client/components/browser'
 import { type ContextHeaders } from '../../../src/shared/types'
-import { click, flush, hover, mount, query, queryAll, surfaceNode, text, tipRows, unhover, type Mounted, settle, until } from '../helpers/kit'
+import { click, flush, hover, mount, query, queryAll, statRows, surfaceNode, text, unhover, type Mounted, settle, until } from '../helpers/kit'
 import { Browser, catRow, filterStat, kit, props, req, tl, typeToolSearch, withEpochContent, pickStep, pickValue, pickLabels, pickFind } from './browserHarness'
 import { restoreLayout, stubClientSizes, stubResizeObserver } from '../helpers/layout'
 import { type ConversationNodeLike } from '../../../src/client/services'
@@ -70,6 +70,23 @@ describe('ContextBrowser DNA mode and the open-category bar pin', () => {
     await m.unmount()
   })
 
+  test('DNA mode lists every system version as its own row, newest first', async () => {
+    const data = tl({
+      current: { system: 30, tools: 0, user: 0, inject: 0, skill: 0, assistant: 0, tool: 0, total: 30 },
+      systems: [
+        { seq: 2, time: 2, tokens: 10 },
+        { seq: 3, time: 3, tokens: 20 },
+      ],
+    })
+    const m = await mount(h(Browser, props({ data, dna: true, onDnaChange: () => {} })))
+    const rows = flatRows(m).filter(row => text(row).includes('System Prompt'))
+    assert.equal(rows.length, 2)
+    assert.deepEqual(rows.map(row => text(query(row, '.lc-br-tokens'))), ['≈20', '≈10'])
+    assert.ok(text(rows[0]).includes('v2'))
+    assert.ok(text(rows[1]).includes('v1'))
+    await m.unmount()
+  })
+
   test('the toggle redraws the composition bar as one band per item, in prompt order', async () => {    const m = await mount(h(Browser, props({ data: dnaData, headers: dnaHeaders })))
     const normal = bands(m).map(seg => seg.style.width)
     assert.deepEqual(normal, [100, 75, 20, 10, 40, 30].map(v => `${v / 275 * 100}%`))
@@ -103,12 +120,12 @@ describe('ContextBrowser DNA mode and the open-category bar pin', () => {
     await hover(bands(m)[3])
     const tip = query(m.container, '.lc-bar-tip')
     assert.ok(tip.className.includes('lc-bar-tip-on'))
-    assert.deepEqual(tipRows(tip), [`User Messages · ${kit.fmtTime(2000)}`, '≈20 · 7% of used context', null])
+    assert.deepEqual(statRows(tip), [`User Messages · ${kit.fmtTime(2000)}`, '≈20', '7% of used context'])
     assert.deepEqual(hovers, [], 'DNA hovers stay on the bar — the overview keeps showing the live category composition')
     assert.ok(bands(m)[3].className.includes('lc-stacked-seg-on'))
     assert.ok(query(m.container, '.lc-stacked').className.includes('lc-stacked-dim'))
     await hover(bands(m)[5])
-    assert.deepEqual(tipRows(tip), ['Assistant Messages', '≈40 · 15% of used context', null])
+    assert.deepEqual(statRows(tip), ['Assistant Messages', '≈40', '15% of used context'])
     await unhover(query(m.container, '.lc-stacked'))
     assert.ok(!tip.className.includes('lc-bar-tip-on'))
 
@@ -134,11 +151,11 @@ describe('ContextBrowser DNA mode and the open-category bar pin', () => {
     assert.equal(bands(m).length, 3)
     const tip = query(m.container, '.lc-bar-tip')
     await hover(bands(m)[0])
-    assert.deepEqual(tipRows(tip), ['Skill · code', '≈10 · 17% of used context', null])
+    assert.deepEqual(statRows(tip), ['Skill · code', '≈10', '17% of used context'])
     await hover(bands(m)[1])
-    assert.deepEqual(tipRows(tip), ['?', '≈20 · 33% of used context', null])
+    assert.deepEqual(statRows(tip), ['?', '≈20', '33% of used context'])
     await hover(bands(m)[2])
-    assert.deepEqual(tipRows(tip), ['Context Injection', '≈30 · 50% of used context', null])
+    assert.deepEqual(statRows(tip), ['Context Injection', '≈30', '50% of used context'])
     await m.unmount()
   })
 
@@ -328,7 +345,7 @@ describe('ContextBrowser DNA mode and the open-category bar pin', () => {
     assert.equal(segs[0].style.width, '0.35%')
     assert.ok(Math.abs(parseFloat(segs[1].style.width) - 99.65) < 0.001)
     await hover(segs[0])
-    assert.deepEqual(tipRows(query(m.container, '.lc-bar-tip')), ['User Messages', '≈2 · 0% of used context', null])
+    assert.deepEqual(statRows(query(m.container, '.lc-bar-tip')), ['User Messages', '≈2', '0% of used context'])
     await click(dnaButton(m))
     assert.deepEqual(bands(m).map(seg => seg.style.width), ['0.2%', '99.8%'])
     await m.unmount()
@@ -622,10 +639,14 @@ describe('ContextBrowser windowing', () => {
       await until(() => queryAll(m.container, '.lc-br-elem-row').length > 8, 'the tool list renders')
       assert.ok(queryAll(m.container, '.lc-br-elem').length < 500, 'tool rows are windowed')
       const first = query<HTMLElement>(m.container, '.lc-br-elem-row')
-      first.focus()
-      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+      await act(async () => {
+        first.focus()
+        first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+      })
       await until(() => focusedKey() === 'tool:tool-499', 'End reaches and focuses the last tool')
-      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+      await act(async () => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+      })
       await until(() => focusedKey() === 'tool:tool-000', 'Home returns focus to the first tool')
       assert.ok(queryAll(m.container, '.lc-br-elem').length < 500)
       await m.unmount()
@@ -669,10 +690,14 @@ describe('ContextBrowser windowing', () => {
       await until(() => queryAll(m.container, '.lc-br-flat > [data-lc-key]').length < 2_000, 'feed windowed')
       const stops = queryAll<HTMLElement>(m.container, '.lc-br-elem-row').filter(row => row.tabIndex === 0)
       assert.equal(stops.length, 1, 'one tab stop for the flat feed')
-      stops[0].focus()
-      stops[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+      await act(async () => {
+        stops[0].focus()
+        stops[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+      })
       await until(() => focusedKey() === 'n1', 'End reaches and focuses the oldest message')
-      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+      await act(async () => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+      })
       await until(() => focusedKey() === 'n2000', 'Home returns focus to the newest message')
       await m.unmount()
     } finally {

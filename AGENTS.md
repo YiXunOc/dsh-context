@@ -56,10 +56,12 @@ A DeepSeek Harness plugin for context insight, actions, and management.
   
   - Create them only in `./.tmp`.
   - Delete them immediately after use.
+  - Name the temp files with date and time, eg. "20261208-1230-...."
   
   ### File Size
   
   - Every source and test file stays under 1000 lines.
+  - In CSS files, 1. skip all blank lines, 2. one line for the whole rule to avoid line breaks for blocks.
 
   ### Memory and Performance
   - Carefully follow every instructions in `docs/host-client-principles.md`.
@@ -70,7 +72,7 @@ A DeepSeek Harness plugin for context insight, actions, and management.
 Complete ALL of these before ANY commit:
 
 - Close out the to-do list, ensuring every item is completed, cleaned up or explicitly closed.
-- Review the full diff independently: every change necessary, correct, and not over-engineered.
+- Review the full diff independently FIRST: every change necessary, correct, and not over-engineered.
 - Clean up generated temporary files and temporary or unhelpful comments.
 - Load the [code-review](https://github.com/mattpocock/skills/blob/main/skills/engineering/code-review/SKILL.md) skill, run it to review all the changes.
   - Replace the "Under 400 words" with "Under 1000 words" in the prompt for subagents. 
@@ -133,7 +135,7 @@ Complete ALL of these before ANY commit:
 ## Docs
 - `docs` directory contains only end-user faced documents.
 - `docs/social-preview.png` (GitHub social preview) must be exactly **1280 × 640 pixels**.
-- `README.md` images must use external URLs so they render on both GitHub and NPM — put the file in `docs/` and embed it as `![alt](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/<image>.png)`.
+- `README.md` images must use external URLs so they render on both GitHub and NPM — put the file in `docs/` and embed it as `![alt](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/<image>.png)`.
 
 ## Git
 - When asked to commit, please commit the possibly mixed changes separately for each task or purpose.

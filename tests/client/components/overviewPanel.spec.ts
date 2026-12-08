@@ -6,14 +6,15 @@ import { makeCtx, openPanel, propsOf, settingsWith } from './overviewPanelHarnes
 import { resetInvalidations } from '../../../src/client/invalidation'
 import { createContextSettings, type ContextSettings } from '../../../src/client/settings'
 import type { DefaultOverviewRange } from '../../../src/shared/types'
-import { dayKeyOf } from '../../../src/shared/days'
+import { shiftDayKey } from '../../../src/shared/days'
 import { TestClientCtx, asClientCtx } from '../helpers/harness'
-import { click, flush, hover, makeKit, mount, query, queryAll, settle, text, unhover } from '../helpers/kit'
+import { click, flush, hover, makeKit, mount, query, queryAll, settle, text, unhover, type Mounted } from '../helpers/kit'
 import {
   NOW, TODAY, YESTERDAY, panelDaysValue as daysValueFor, panelRows, panelRowsWithArchivedBeta,
   panelSessionsSnapshot as sessionsSnapshot, panelSummaryRaw as summaryRaw, panelSummaryValue as summaryValueFor, scopeOf,
   panelPageValue as pageValueFor, panelTallies as talliesValue,
   panelTalliesZero as talliesZero, pinCurrentSession, stubPanelRoutes as stubRoutes, overviewBodies, useHookOf,
+  calendarDay, cardsOf, cardWith, miniValues,
 } from '../overview.fixtures'
 import { dayRangeWindow } from '../../../src/client/overview'
 
@@ -26,20 +27,6 @@ function lastBodyOf(calls: readonly RequestCall[], part: string): Record<string,
   const last = bodies[bodies.length - 1]
   assert.ok(last !== undefined, `a ${part} request was made`)
   return last
-}
-
-function cardsOf(container: HTMLElement): HTMLElement[] {
-  return queryAll(container, '.lc-ov-grid > .lc-ov-session')
-}
-
-function cardWith(container: HTMLElement, title: string): HTMLElement {
-  const card = cardsOf(container).find(c => text(c).includes(title))
-  assert.ok(card !== undefined, `the grid drew ${title}`)
-  return card
-}
-
-function miniValues(card: HTMLElement): (string | null)[] {
-  return queryAll(card, '.lc-ov-mini-value').map(el => el.textContent)
 }
 
 interface RequestCall {
@@ -72,12 +59,6 @@ function writableSettings(range: DefaultOverviewRange = '30d', writable = true):
     },
   })
   return { settings, sets }
-}
-
-function calendarDay(key: string): HTMLElement {
-  const el = queryAll(document.body, '.lc-dp-cell').find(d => d.getAttribute('aria-label') === key)
-  assert.ok(el !== undefined, `the calendar drew ${key}`)
-  return el
 }
 
 beforeEach(() => {
@@ -265,9 +246,10 @@ describe('OverviewPanel', () => {
     assert.equal(cards.length, 2)
     const betaCard = cards.find(c => text(c).includes('beta session'))
     assert.ok(betaCard !== undefined && text(betaCard).includes('Archived'), 'the archived card carries the tag')
-    const select = query<HTMLSelectElement>(m.container, 'select.lc-ov-cover')
-    assert.deepEqual([...select.options].map(o => o.textContent), ['All (show archived)', 'Hide archived', 'Archived only'])
-    await actSelect(select, 'active')
+    const cover = query<HTMLButtonElement>(m.container, '.lc-ov-list-head .lc-br-pick')
+    await click(cover)
+    assert.deepEqual(queryAll(document.body, '.lc-br-pick-opt').map(o => text(o)), ['All (show archived)', 'Hide archived', 'Archived only'])
+    await click(query(document.body, '.lc-br-pick-opt[data-value="active"]'))
     await settle(5)
     assert.deepEqual(lastBodyOf(calls, 'page').scope, { range: '30d', coverage: 'active' })
     assert.deepEqual(queryAll(m.container, '.lc-stat-label')[0].textContent, 'Active Sessions')
@@ -276,7 +258,7 @@ describe('OverviewPanel', () => {
     cards = cardsOf(m.container)
     assert.equal(cards.length, 1)
     assert.ok(text(cards[0]).includes('alpha session'))
-    await actSelect(select, 'archived')
+    await pickCoverage(m, 'archived')
     await settle(5)
     assert.deepEqual(queryAll(m.container, '.lc-stat-label')[0].textContent, 'Archived Sessions')
     assert.equal(queryAll(m.container, '.lc-stat-value')[0].textContent, '1')
@@ -298,7 +280,7 @@ describe('OverviewPanel', () => {
     assert.ok(!rangeButtons[2].className.includes('lc-gran-on'), 'the schema default stands down')
     assert.deepEqual(
       queryAll(m.container, '.lc-dp-half').map(el => el.textContent),
-      [dayKeyOf(NOW - 7 * 86_400_000), TODAY],
+      [shiftDayKey(TODAY, -6), TODAY],
       'the page opens on the configured window',
     )
     assert.equal(cardsOf(m.container).length, 2, 'the scope follows the preset')
@@ -324,14 +306,27 @@ describe('OverviewPanel', () => {
     await late.m.unmount()
   })
 
-  test('a clock outside the day-key range leaves the span unnamed', async () => {
+  test('a broken client clock leaves the span unnamed only when the host has no day either', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       vi.setSystemTime(new Date(1969, 5, 1))
       stubRoutes()
       const { m } = await openPanel(makeCtx())
-      assert.deepEqual(queryAll(m.container, '.lc-dp-half').map(el => el.textContent), ['Start date', 'End date'])
+      assert.deepEqual(
+        queryAll(m.container, '.lc-dp-half').map(el => el.textContent),
+        [shiftDayKey(TODAY, -29), TODAY],
+        'the host day names the span without the client clock',
+      )
       await m.unmount()
+
+      stubRoutes({ days: () => ({ ...daysValueFor(), today: null }) })
+      const bare = await openPanel(makeCtx())
+      assert.deepEqual(
+        queryAll(bare.m.container, '.lc-dp-half').map(el => el.textContent),
+        ['Start date', 'End date'],
+        'without a host day or a walkable clock the span stays unnamed',
+      )
+      await bare.m.unmount()
     } finally {
       vi.useRealTimers()
     }
@@ -354,7 +349,7 @@ describe('OverviewPanel', () => {
     assert.ok(again[1].className.includes('lc-gran-on'), 'the remount reads the written default')
     assert.deepEqual(
       queryAll(second.m.container, '.lc-dp-half').map(el => el.textContent),
-      [dayKeyOf(NOW - 7 * 86_400_000), TODAY],
+      [shiftDayKey(TODAY, -6), TODAY],
       'the remount opens on the written window',
     )
     await second.m.unmount()
@@ -398,8 +393,7 @@ describe('OverviewPanel', () => {
     const rangeButtons = queryAll<HTMLButtonElement>(m.container, '.lc-ov-range .lc-gran-btn')
     assert.equal(rangeButtons.length, 3)
     const span = () => queryAll(m.container, '.lc-dp-half').map(el => el.textContent)
-    const thirty = new Date(NOW - 30 * 86_400_000)
-    assert.deepEqual(span(), [dayKeyOf(thirty.getTime()), TODAY], '30d shows the thirty days it covers')
+    assert.deepEqual(span(), [shiftDayKey(TODAY, -29), TODAY], '30d shows the thirty days it covers')
     await click(rangeButtons[0])
     await settle(5)
     assert.deepEqual(span(), [TODAY, TODAY], "today's own day on both ends")
@@ -407,7 +401,7 @@ describe('OverviewPanel', () => {
     assert.equal(queryAll(m.container, '.lc-stat-value')[0].textContent, '1')
     await click(rangeButtons[1])
     await settle(5)
-    assert.deepEqual(span(), [dayKeyOf(NOW - 7 * 86_400_000), TODAY])
+    assert.deepEqual(span(), [shiftDayKey(TODAY, -6), TODAY])
     assert.equal(cardsOf(m.container).length, 2, 'the yesterday-active session joins the prompt-fresh one')
     assert.equal(queryAll(m.container, '.lc-stat-value')[0].textContent, '2')
     await click(rangeButtons[2])
@@ -463,6 +457,21 @@ describe('OverviewPanel', () => {
     )
     assert.equal(cardsOf(back.m.container).length, 2, 'the same window a forward pick would have left')
     await back.m.unmount()
+  })
+
+  test('the head names the window the host reports, so the span matches the billed days', async () => {
+    stubRoutes({
+      summary: (body) => ({
+        ...summaryValueFor(body),
+        summary: summaryRaw({ window: { start: 0, end: 1, from: '2026-11-23', to: '2026-11-29' } }),
+      }),
+    })
+    const { m } = await openPanel(makeCtx())
+    assert.deepEqual(
+      queryAll(m.container, '.lc-dp-half').map(el => el.textContent),
+      ['2026-11-23', '2026-11-29'],
+    )
+    await m.unmount()
   })
 
   test('the hosted heatmap day pin re-scopes the page and tallies; its metric toggle re-prices between tokens and sessions', async () => {
@@ -868,7 +877,12 @@ describe('OverviewPanel', () => {
     await settle(5)
     assert.ok(text(m.container).includes('上下文洞察'))
     assert.ok(text(m.container).includes('全部会话'), 'the All default labels the sessions card and the coverage option')
-    assert.ok(text(m.container).includes('仅显示已归档'), 'the coverage options ride the zh dictionary too')
+    await click(query<HTMLButtonElement>(m.container, '.lc-ov-list-head .lc-br-pick'))
+    assert.deepEqual(
+      queryAll(document.body, '.lc-br-pick-opt').map(o => text(o)),
+      ['全部会话（显示已归档）', '隐藏已归档', '仅显示已归档'],
+      'the coverage options ride the zh dictionary too',
+    )
     assert.ok(text(m.container).includes('Token 统计'), 'the aggregate stats row rides the zh dictionary too')
     assert.ok(text(m.container).includes('系统提示词'), 'the Context tab\'s composition categories render in zh')
     assert.equal(query<HTMLButtonElement>(m.container, '.lc-ov-settings').title, '打开插件设置', 'the settings chip rides the zh dictionary too')
@@ -982,10 +996,8 @@ async function actType(input: HTMLInputElement, value: string): Promise<void> {
   })
 }
 
-async function actSelect(select: HTMLSelectElement, value: string): Promise<void> {
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set
-    setter?.call(select, value)
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+async function pickCoverage(m: Mounted, value: string): Promise<void> {
+  const trigger = query<HTMLButtonElement>(m.container, '.lc-ov-list-head .lc-br-pick')
+  if (trigger.getAttribute('aria-expanded') !== 'true') await click(trigger)
+  await click(query(document.body, `.lc-br-pick-opt[data-value="${value}"]`))
 }

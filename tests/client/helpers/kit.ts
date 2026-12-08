@@ -5,6 +5,14 @@ import { DICTS } from '../../../src/client/i18n'
 import type { Translate } from '../../../src/client/i18n'
 import { makeViewKit, type ViewKit } from '../../../src/client/viewkit'
 import type { SurfaceNode } from '../../../src/shared/types'
+import { systemOf, type Assembled } from '../../../src/shared/assemble'
+
+export function assembled(over: Partial<Assembled> = {}, live = true): Assembled {
+  const base: Assembled = { live, header: null, system: null, systems: [], nodes: [], missingLive: 0, approximate: false, ...over }
+  if (base.systems.length === 0 && base.system !== null) return { ...base, systems: [base.system] }
+  if (base.system === null && base.systems.length > 0) return { ...base, system: systemOf(base.systems) }
+  return base
+}
 
 export function surfaceNode(over: Partial<SurfaceNode> & { seq: number }): SurfaceNode {
   return { cat: 'user', tokens: 5, ...over }
@@ -114,9 +122,16 @@ export function text(container: HTMLElement): string {
   return container.textContent ?? ''
 }
 
+function slotText(tip: HTMLElement, selector: string): string | null {
+  return tip.querySelector<HTMLElement>(selector)?.textContent ?? null
+}
+
 export function tipRows(tip: HTMLElement): (string | null)[] {
-  return ['.lc-bar-tip-head', '.lc-bar-tip-fig', '.lc-bar-tip-note']
-    .map(sel => tip.querySelector<HTMLElement>(sel)?.textContent ?? null)
+  return ['.lc-bar-tip-head', '.lc-bar-tip-fig', '.lc-bar-tip-note'].map(selector => slotText(tip, selector))
+}
+
+export function statRows(tip: HTMLElement): (string | null)[] {
+  return ['.lc-bar-tip-head', '.lc-bar-tip-stat-fig', '.lc-bar-tip-stat-sub'].map(selector => slotText(tip, selector))
 }
 
 export function query<T extends Element = HTMLElement>(container: ParentNode, selector: string): T {
@@ -134,6 +149,10 @@ export function pinRect(el: Element, width: number, height = 0): void {
     configurable: true,
     value: () => ({ left: 0, top: 0, width, height, right: width, bottom: height }),
   })
+}
+
+export function domRect(left: number, top: number, width: number, height: number): DOMRect {
+  return { left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) } as DOMRect
 }
 
 export async function click(el: HTMLElement): Promise<void> {
@@ -196,8 +215,8 @@ export async function press(
   return { ev, reachedDocument }
 }
 
-export function wheel(el: Element, deltaX: number, deltaY: number): boolean {
-  const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX, deltaY })
+export function wheel(el: Element, deltaX: number, deltaY: number, init: WheelEventInit = {}): boolean {
+  const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init, deltaX, deltaY })
   el.dispatchEvent(event)
   return event.defaultPrevented
 }

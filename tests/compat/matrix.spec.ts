@@ -33,7 +33,7 @@ describe.skipIf(staging.artifactsMissing())('compat matrix — bundle requires v
 describe.skipIf(reasons.length > 0)('compat matrix — real dsh sources per baseline', () => {
   beforeAll(() => {
     staging.primeBaselines(BASELINES)
-  })
+  }, 60_000)
 
   describe.each(BASELINES)('$id (tag $tag, cordis $cordis)', (baseline) => {
     let report: staging.DriverReport
@@ -53,6 +53,10 @@ describe.skipIf(reasons.length > 0)('compat matrix — real dsh sources per base
 
     test('host: checkpoint rows pass the tag\'s lossless-JSON cache-write gate', () => {
       assert.equal(report.gateOk, true)
+    })
+
+    test('host: sliced restore rows view without installing cells (the viewCheckpoint face)', () => {
+      assert.equal(report.viewCheckpointOk, true)
     })
 
     test('host: cold restore refolds to the live snapshot', () => {
@@ -132,9 +136,14 @@ describe.skipIf(reasons.length > 0)('compat matrix — real dsh sources per base
       const needles = [
         [fold.registryFile, '  restore('],
         [fold.registryFile, '  hydrate('],
-        [fold.storeFile, '  prepare('],
-        [fold.cacheFile, '  async write('],
         [fold.cacheFile, '  coldSnapshot('],
+        ...(fold.sliced === 'prepare'
+          ? [[fold.storeFile, '  prepare('], [fold.cacheFile, '  async write(']] as const
+          : [
+            [fold.storeFile, '  announce('],
+            [fold.storeFile, '  prepare(data: SessionData'],
+            [fold.registryFile, '  viewCheckpoint('],
+          ] as const),
       ] as const
       const hits = await Promise.all(needles.map(([file, needle]) =>
         staging.dshHasString(baseline.tag, needle, file),
@@ -282,7 +291,7 @@ describe.skipIf(reasons.length > 0)('compat matrix — real dsh sources per base
     })
 
     test('client: MarkdownText chrome prop', async () => {
-      assert.equal(await staging.dshHasString(baseline.tag, baseline.client.markdownChrome, 'packages/client/ui-primitives/src/markdown/MarkdownText.tsx'), true)
+      assert.equal(await staging.dshHasString(baseline.tag, baseline.client.markdownChrome.needle, baseline.client.markdownChrome.file), true)
     })
 
     test('client: the JsonTree faces the rich-text JSON body rides', async () => {

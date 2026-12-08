@@ -19,7 +19,7 @@ function hookFor(state: SettingsState) {
 }
 
 function stateOf(partial: Partial<SettingsState> = {}): SettingsState {
-  return { status: 'ready', placement: 'all', granularity: 'step', mode: 'total', deltaBase: 'step', toolSort: 'count', fileSort: 'count', insightsEntry: 'show', durationCurve: 'show', overviewAutoSteps: '100', overviewRange: '30d', fleetTab: 'show', balanceSource: 'account', promptPrefix: '', promptSuffix: '', writable: true, ...partial }
+  return { status: 'ready', placement: 'all', granularity: 'step', mode: 'total', deltaBase: 'step', toolSort: 'count', fileSort: 'count', insightsEntry: 'show', overviewAutoSteps: '100', overviewRange: '30d', fleetTab: 'show', sessionPanelCard: 'show', balanceSource: 'account', promptPrefix: '', promptSuffix: '', writable: true, ...partial }
 }
 
 function menuItems(): HTMLElement[] {
@@ -129,12 +129,18 @@ describe('PluginConfigCard (the Plugins-page seat)', () => {
     await click(fleetItems[1])
     commit('fleetTab', 'hide')
 
+    assert.ok(text(m.container).includes(DICT_EN['settings.sessionPanelCard']))
+    assert.ok(text(selects[3]).includes(DICT_EN['showHide.show']))
+    await click(selects[3])
+    const cardItems = menuItems()
+    assert.deepEqual(cardItems.map(i => text(i)), [DICT_EN['showHide.show'], DICT_EN['showHide.hide']])
+    await click(cardItems[1])
+    commit('sessionPanelCard', 'hide')
+
     assert.ok(text(m.container).includes(DICT_EN['settings.overviewRange']))
-    assert.ok(text(selects[3]).includes(DICT_EN['ov.range.30d']))
-    assert.ok(text(selects[4]).includes(DICT_EN['gran.step']))
-    assert.ok(text(selects[5]).includes(DICT_EN['gran.total']))
-    assert.ok(text(m.container).includes(DICT_EN['settings.durationCurve']))
-    assert.ok(text(selects[6]).includes(DICT_EN['showHide.show']))
+    assert.ok(text(selects[4]).includes(DICT_EN['ov.range.30d']))
+    assert.ok(text(selects[5]).includes(DICT_EN['gran.step']))
+    assert.ok(text(selects[6]).includes(DICT_EN['gran.total']))
     assert.ok(text(m.container).includes(DICT_EN['settings.overviewAuto']))
     assert.ok(text(selects[7]).includes(stepsLabel(100)))
     assert.ok(text(m.container).includes(DICT_EN['settings.deltaBase']))
@@ -144,23 +150,17 @@ describe('PluginConfigCard (the Plugins-page seat)', () => {
     assert.ok(text(m.container).includes(DICT_EN['settings.fileSort']))
     assert.ok(text(selects[10]).includes(DICT_EN['files.sort.count']))
 
-    await click(selects[4])
+    await click(selects[5])
     const items = menuItems()
     assert.deepEqual(items.map(i => text(i)), [DICT_EN['gran.step'], DICT_EN['gran.turn']])
     await click(items[1])
     commit('defaultGranularity', 'turn')
 
-    await click(selects[5])
+    await click(selects[6])
     const modeItems = menuItems()
     assert.deepEqual(modeItems.map(i => text(i)), [DICT_EN['gran.total'], DICT_EN['gran.delta']])
     await click(modeItems[1])
     commit('defaultTimelineMode', 'delta')
-
-    await click(selects[6])
-    const curveItems = menuItems()
-    assert.deepEqual(curveItems.map(i => text(i)), [DICT_EN['showHide.show'], DICT_EN['showHide.hide']])
-    await click(curveItems[1])
-    commit('defaultDurationCurve', 'hide')
 
     await click(selects[7])
     const overviewItems = menuItems()
@@ -204,7 +204,7 @@ describe('PluginConfigCard (the Plugins-page seat)', () => {
     await click(balanceItems[1])
     commit('balanceSource', 'api')
 
-    await click(selects[3])
+    await click(selects[4])
     const rangeItems = menuItems()
     assert.deepEqual(rangeItems.map(i => text(i)), [
       DICT_EN['ov.range.today'],
@@ -671,19 +671,19 @@ describe('leaving the panel', () => {
   test('a press outside closes it; presses inside the trigger tree or the panel, and a targetless event, do not', async () => {
     const { m } = await open()
     await toggle(m)
-    await act(async () => { query(m.container, '.lc-dp').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) })
+    await act(async () => { query(m.container, '.lc-dp').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
     assert.ok(panel() !== null, 'the tree the panel was opened from stays open')
     await m.unmount()
     const inside = await open()
     await toggle(inside.m)
-    await act(async () => { cell(inside.m, '2026-10-03').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) })
+    await act(async () => { cell(inside.m, '2026-10-03').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
     assert.ok(panel() !== null, 'a press inside the portaled panel is not an outside press')
     await inside.m.unmount()
     const targetless = await open()
     await toggle(targetless.m)
-    await fireWindow(new MouseEvent('mousedown'))
+    await fireWindow(new MouseEvent('pointerdown'))
     assert.ok(panel() !== null, 'an event with no node target is ignored')
-    await act(async () => { document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) })
+    await act(async () => { document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
     assert.ok(panel() === null)
     await targetless.m.unmount()
   })

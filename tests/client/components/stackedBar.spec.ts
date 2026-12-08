@@ -4,11 +4,11 @@ import { describe, test } from 'vitest'
 import { makeLegend, makeStackedBar, SEGMENT_ANIMATION_MAX } from '../../../src/client/components/stackedBar'
 import { type PartsPart } from '../../../src/client/categories'
 import { type ContextReserve } from '../../../src/client/reserve'
-import { click, hover, makeKit, mount, query, queryAll, tipRows, unhover, surfaceNode, text } from '../helpers/kit'
+import { click, domRect, hover, makeKit, mount, query, queryAll, statRows, tipRows, unhover, surfaceNode, text } from '../helpers/kit'
 import { makeRequestDetail } from '../../../src/client/components/requestDetail'
 import { type RequestRecord, type ContextEventRecord, type SurfaceNode } from '../../../src/shared/types'
 import { type ConversationNodeLike } from '../../../src/client/services'
-import { type StepBrief } from '../../../src/client/brief'
+import { type StepBrief } from '../../../src/shared/brief'
 
 describe('stackedBar', () => {
 
@@ -112,7 +112,7 @@ describe('StackedBar hover link', () => {
     const tip = query(m.container, '.lc-bar-tip')
     assert.ok(tip.className.includes('lc-bar-tip-on'))
     assert.equal(tip.getAttribute('role'), 'tooltip')
-    assert.deepEqual(tipRows(tip), ['User Messages', '≈900 · 88% of used context', null])
+    assert.deepEqual(statRows(tip), ['User Messages', '≈900', '88% of used context'])
     assert.equal(tip.style.left, '27.5%')
     assert.equal(tip.style.transform, '')
     await unhover(query(m.container, '.lc-stacked'))
@@ -120,7 +120,7 @@ describe('StackedBar hover link', () => {
     assert.equal(query(m.container, '.lc-bar-tip').className, 'lc-tip lc-bar-tip')
     assert.equal(query(m.container, '.lc-occupied-box').className, 'lc-occupied-box')
     await hover(segs[0])
-    assert.deepEqual(tipRows(tip), ['System Prompt', '≈120 · 12% of used context', null])
+    assert.deepEqual(statRows(tip), ['System Prompt', '≈120', '12% of used context'])
     assert.equal(tip.style.left, '2.5%')
     await m.unmount()
   })
@@ -131,7 +131,8 @@ describe('StackedBar hover link', () => {
     assert.ok(query(m.container, '.lc-stacked-free').className.includes('lc-stacked-free-on'))
     const tip = query(m.container, '.lc-bar-tip')
     assert.ok(tip.className.includes('lc-bar-tip-on'))
-    assert.deepEqual(tipRows(tip), ['Free Window', '1.0k · 50% of window', null])
+    assert.deepEqual(statRows(tip), ['Free Window', '1.0k', '50% of window'])
+    assert.equal(queryAll(tip, '.lc-bar-tip-dot').length, 0, 'a window slice has no category colour')
     assert.equal(tip.style.left, '75%')
     await unhover(query(m.container, '.lc-stacked'))
     assert.equal(query(m.container, '.lc-bar-tip').className, 'lc-tip lc-bar-tip')
@@ -154,7 +155,7 @@ describe('StackedBar hover link', () => {
     const m = await mount(h(StackedBar, { parts: [part('user', 100, 0)], hoverKey: 'user' }))
     const tip = query(m.container, '.lc-bar-tip')
     assert.ok(tip.className.includes('lc-bar-tip-on'))
-    assert.deepEqual(tipRows(tip), ['User Messages', '≈0 · 0% of used context', null])
+    assert.deepEqual(statRows(tip), ['User Messages', '≈0', '0% of used context'])
     await m.unmount()
   })
 
@@ -162,7 +163,7 @@ describe('StackedBar hover link', () => {
     const m = await mount(h(StackedBar, { parts: [part('user', -5)], max: 0, hoverKey: 'free' }))
     const tip = query(m.container, '.lc-bar-tip')
     assert.ok(tip.className.includes('lc-bar-tip-on'))
-    assert.deepEqual(tipRows(tip), ['Free Window', '5 · 0% of window', null])
+    assert.deepEqual(statRows(tip), ['Free Window', '5', '0% of window'])
     await m.unmount()
   })
 
@@ -215,6 +216,35 @@ describe('StackedBar hover link', () => {
     await hover(query(m.container, '.lc-stacked-free'))
     await unhover(query(m.container, '.lc-stacked'))
     assert.equal(query(m.container, '.lc-stacked').className, 'lc-stacked')
+    await m.unmount()
+  })
+
+  test('floatTip places the segment tip beside the Session panel and drops it on leave', async () => {
+    function FloatHarness(props: { parts: PartsPart[]; max: number }) {
+      const [hoverKey, setHoverKey] = useState<string | null>(null)
+      return h(StackedBar, {
+        parts: props.parts, max: props.max, hoverKey, onHoverKey: setHoverKey, floatTip: true,
+      })
+    }
+    const m = await mount(h('aside', { 'data-session-panel': 'docked' },
+      h(FloatHarness, { parts: [part('system', 300), part('user', 700)], max: 2000 })))
+    const panel = query(m.container, 'aside')
+    Object.defineProperty(panel, 'getBoundingClientRect', { configurable: true, value: () => domRect(800, 0, 360, 700) })
+    const wrap = query(m.container, '.lc-stacked-wrap')
+    Object.defineProperty(wrap, 'getBoundingClientRect', { configurable: true, value: () => domRect(820, 100, 320, 10) })
+    const tip = query(document.body, '.lc-bar-tip')
+    Object.defineProperty(tip, 'offsetWidth', { configurable: true, get: () => 150 })
+    Object.defineProperty(tip, 'offsetHeight', { configurable: true, get: () => 40 })
+    await hover(queryAll(m.container, '.lc-stacked-seg')[0])
+    assert.equal(m.container.contains(tip), false, 'the bubble leaves the clipped panel')
+    assert.equal(tip.parentElement, document.body)
+    assert.ok(tip.className.includes('lc-tip-fixed'))
+    assert.equal(tip.style.left, '642px')
+    assert.equal(tip.style.top, '85px')
+    assert.equal(query<HTMLElement>(tip, '.lc-bar-tip-head .lc-bar-tip-dot').style.background, 'rgb(18, 52, 86)')
+    assert.deepEqual(statRows(tip), ['System Prompt', '≈300', '30% of used context'])
+    await unhover(query(m.container, '.lc-stacked'))
+    assert.equal(tip.className, 'lc-tip lc-bar-tip lc-tip-fixed')
     await m.unmount()
   })
 })
@@ -353,7 +383,7 @@ describe('StackedBar DNA bands', () => {
     await hover(queryAll(m.container, '.lc-stacked-seg')[0])
     const tip = query(m.container, '.lc-bar-tip')
     assert.ok(tip.className.includes('lc-bar-tip-on'))
-    assert.deepEqual(tipRows(tip), ['bash · 09:00:00', '≈30 · 30% of used context', null])
+    assert.deepEqual(statRows(tip), ['bash · 09:00:00', '≈30', '30% of used context'])
     await m.unmount()
   })
 
@@ -397,7 +427,7 @@ describe('StackedBar minBand floor', () => {
     assert.equal(segs[1].style.width, '5%')
     await hover(segs[1])
     const tip = query(m.container, '.lc-bar-tip')
-    assert.deepEqual(tipRows(tip), ['User Messages', '≈10 · 1% of used context', null])
+    assert.deepEqual(statRows(tip), ['User Messages', '≈10', '1% of used context'])
     assert.equal(tip.style.left, '97.5%', 'the anchor is the floored sliver\'s rendered center, not the true 99% one')
     await m.unmount()
   })
@@ -509,7 +539,7 @@ describe('RequestDetail header', () => {
 
   test('step detail: title, time, usage chips, per-category chips', async () => {
     const m = await mount(h(RequestDetail, {
-      request: req({ prompt: 1000, output: 120, cacheRead: 500 }),
+      request: req({ prompt: 1000, output: 120, cacheRead: 500, tps: 60.5, activeMs: 45_200 }),
     }))
     const head = text(query(m.container, '.lc-detail-head'))
     assert.ok(head.includes('Turn 1 · Step 1'))
@@ -519,6 +549,12 @@ describe('RequestDetail header', () => {
     assert.ok(head.includes('Actual 1.0k'))
     assert.ok(head.includes('Output 120'))
     assert.ok(head.includes('Cache 50.00%'), 'real cacheHitPercent: 500/1000 truncated to two decimals')
+    assert.ok(head.includes('Throughput 60.5 tok/s'), 'one decimal, the built-in trajectory pairing')
+    const rate = queryAll(m.container, '.lc-detail-head .lc-detail-metric').find(el => text(el).startsWith('Throughput'))
+    assert.ok(rate?.getAttribute('title')?.includes('Output tokens ÷ generation time'), 'the chip explains its figure')
+    assert.ok(head.includes('Duration 45.2s'), 'the step duration in the shared formatter')
+    const duration = queryAll(m.container, '.lc-detail-head .lc-detail-metric').find(el => text(el).startsWith('Duration'))
+    assert.ok(duration?.getAttribute('title')?.includes('Step start to end'), 'the duration chip names its step window')
     const ms = await mount(h(RequestDetail, { request: req({}), stepsOf: (turn) => (turn === 1 ? 7 : 1) }))
     assert.ok(text(query(ms.container, '.lc-detail-head')).includes('Turn 1 · Step 1 of 7'))
     await ms.unmount()
@@ -539,20 +575,36 @@ describe('RequestDetail header', () => {
     assert.ok(!head.includes('Actual'))
     assert.ok(!head.includes('Output'))
     assert.ok(!head.includes('Cache'))
+    assert.ok(!head.includes('Throughput'), 'no usage → no throughput chip')
     await m.unmount()
 
     const m2 = await mount(h(RequestDetail, { request: req({ prompt: 0, cacheRead: 0 }) }))
     const head2 = text(query(m2.container, '.lc-detail-head'))
     assert.ok(head2.includes('Cache —%'), 'prompt 0 → cacheHitPercent null → dash')
     assert.ok(!head2.includes('Output'))
+    assert.ok(!head2.includes('Throughput'))
     await m2.unmount()
+
+    const m3 = await mount(h(RequestDetail, { request: req({ output: 120, tps: Number.NaN }) }))
+    assert.ok(!text(query(m3.container, '.lc-detail-head')).includes('Throughput'), 'a non-finite rate degrades to no chip')
+    await m3.unmount()
+
+    const m5 = await mount(h(RequestDetail, { request: req({ output: 120, tps: 2_000 }) }))
+    assert.ok(!text(query(m5.container, '.lc-detail-head')).includes('Throughput'), 'an implausible rate degrades to no chip')
+    await m5.unmount()
+
+    const m4 = await mount(h(RequestDetail, { request: req({ activeMs: 0 }) }))
+    assert.ok(!text(query(m4.container, '.lc-detail-head')).includes('Duration'), 'a zero-length step shows no duration')
+    await m4.unmount()
   })
 
   test('turn aggregate shows the step count and the last-step tag; stepCount 1 stays a step', async () => {
-    const m = await mount(h(RequestDetail, { request: req({ turn: 2, stepCount: 3 }) }))
+    const m = await mount(h(RequestDetail, { request: req({ turn: 2, stepCount: 3, output: 120, tps: 60.5, activeMs: 90_000 }) }))
     const head = text(query(m.container, '.lc-detail-head'))
     assert.ok(head.includes('Turn 2 · 3 steps'))
     assert.ok(head.includes('Last Step'))
+    assert.ok(head.includes('Throughput 60.5 tok/s'), 'the aggregate row keeps the last step\'s rate')
+    assert.ok(!head.includes('Duration'), 'the aggregate row mixes last-step figures only, so no step duration')
     await m.unmount()
 
     const m2 = await mount(h(RequestDetail, { request: req({ turn: 2, step: 4, stepCount: 1 }) }))
@@ -599,12 +651,14 @@ describe('RequestDetail header', () => {
 
 describe('RequestDetail delta mode', () => {
   test('signed deltas vs the previous record: net chip, signed chips, no usage chips', async () => {
-    const request = req({ system: 150, tools: 200, user: 250, inject: 0, assistant: 300, tool: 350, total: 1250, prompt: 900 })
+    const request = req({ system: 150, tools: 200, user: 250, inject: 0, assistant: 300, tool: 350, total: 1250, prompt: 900, tps: 60.5, activeMs: 45_200 })
     const prev = req({ ...FULL, inject: 0 })
     const m = await mount(h(RequestDetail, { request, prev }))
     const head = text(query(m.container, '.lc-detail-head'))
     assert.ok(head.includes('Delta'), 'delta tag shown')
     assert.ok(!head.includes('Actual'), 'usage chips drop out in delta mode')
+    assert.ok(!head.includes('Throughput'), 'delta mode carries no rate')
+    assert.ok(!head.includes('Duration'), 'delta mode carries no duration')
     const metric = query(m.container, '.lc-detail-metric')
     assert.ok(text(metric).includes('Δ 0'))
     assert.ok(!metric.className.includes('lc-detail-metric-up'))

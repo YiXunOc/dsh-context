@@ -15,9 +15,9 @@ import { grammarOfTool, highlightRuns } from '../../src/client/commandHighlight'
 import { disposeRetention } from '../../src/client/retention'
 import { type CodeHighlighter, type HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives'
 import { postRoute, postRouteEnvelope, postRouteQuietly, RouteError } from '../../src/client/route'
-import { briefNodes, briefOf } from '../../src/client/brief'
+import { briefNodes, briefOf } from '../../src/shared/brief'
 import { ATTACHMENT_ROUTE, BACKFILL_ROUTE, BALANCE_ROUTE, COMMANDS_ROUTE, DETAIL_ROUTE, FLEET_ROUTE, SKILLS_ROUTE, VERSION_ROUTE } from '../../src/client/apiRoutes'
-import { assemble, headerAt, systemAt } from '../../src/shared/assemble'
+import { assemble, headerAt, systemAt, systemsAt } from '../../src/shared/assemble'
 
 describe('commands', () => {
 
@@ -807,12 +807,12 @@ describe('assemble approximate flag', () => {
 describe('systemAt — the system prompt in force', () => {
   const sys = (seq: number, tokens: number, time = seq * 100) => ({ seq, time, tokens })
 
-  test('the last nonempty live node wins; a step resolves the prompt logged before it; dormant-only lists yield none', () => {
+  test('every surviving prompt prices into the aggregate; the newest nonempty node anchors; a step resolves only prompts logged before it', () => {
     const data = timeline({ systems: [sys(3, 10), sys(8, 0), sys(12, 20)] })
-    assert.deepEqual(systemAt(data, null, null), sys(12, 20))
+    assert.deepEqual(systemAt(data, null, null), sys(12, 30))
     assert.deepEqual(systemAt(timeline({ systems: [sys(3, 10), sys(8, 0)] }), null, null), sys(3, 10))
     assert.deepEqual(systemAt(data, null, 12), sys(3, 10))
-    assert.deepEqual(systemAt(data, null, 13), sys(12, 20))
+    assert.deepEqual(systemAt(data, null, 13), sys(12, 30))
     assert.equal(systemAt(data, null, 3), null, 'at the node itself the prompt is not yet in force')
     assert.equal(systemAt(timeline({ systems: [sys(3, 0)] }), null, null), null)
 
@@ -821,6 +821,26 @@ describe('systemAt — the system prompt in force', () => {
     assert.deepEqual(systemAt(timeline({ systems: [] }), epoch, 20), { seq: 15, time: 1500, tokens: 42 })
     assert.equal(systemAt(timeline(), { seq: 15, time: 1500, tools: [] }, null), null, 'an epoch without a price yields none')
     assert.equal(systemAt(timeline(), null, null), null)
+  })
+
+  test('systemsAt keeps every surviving node for the list and assemble exposes them beside the aggregate', () => {
+    const data = timeline({ systems: [sys(3, 10), sys(8, 0), sys(12, 20)] })
+    assert.deepEqual(systemsAt(data, null), [sys(3, 10), sys(8, 0), sys(12, 20)])
+    assert.deepEqual(systemsAt(data, 8), [sys(3, 10)])
+    assert.equal(systemsAt(timeline(), null), null)
+
+    const live = assemble(data, null, null)
+    assert.deepEqual(live.systems, [sys(3, 10), sys(8, 0), sys(12, 20)])
+    assert.deepEqual(live.system, sys(12, 30))
+    const past = assemble(data, null, 8)
+    assert.deepEqual(past.systems, [sys(3, 10)])
+    assert.deepEqual(past.system, sys(3, 10))
+
+    const header = { seq: 15, time: 1500, systemTokens: 42, tools: [] }
+    const legacy = assemble(timeline(), { headers: [header] }, null)
+    assert.deepEqual(legacy.systems, [{ seq: 15, time: 1500, tokens: 42 }])
+    assert.deepEqual(legacy.system, { seq: 15, time: 1500, tokens: 42 })
+    assert.deepEqual(assemble(timeline(), null, null).systems, [])
   })
 })
 })

@@ -80,6 +80,7 @@ interface SliceRig {
   prepares: string[]
   coldSnapshots: string[]
   restoreCalls: number[]
+  viewed: number
 }
 
 function referenceRows(events: SessionEvent[], id: string): unknown {
@@ -100,6 +101,8 @@ function armSliced(ctx: Context, eventsById: Map<string, SessionEvent[]>, opts: 
   stat?: boolean
   coldValues?: Record<string, unknown>
   readHeader?: unknown
+  dataBacked?: boolean
+  noViewCheckpoint?: boolean
 } = {}): SliceRig {
   const route: RouteBox = {}
   const state = fakeState([...eventsById.keys()].map(id => ({ header: { id, cwd: `/repo/${id}` } })))
@@ -109,6 +112,7 @@ function armSliced(ctx: Context, eventsById: Map<string, SessionEvent[]>, opts: 
     prepares: [],
     coldSnapshots: state.coldSnapshots,
     restoreCalls: [],
+    viewed: 0,
   }
   const registry = new SessionProjectionRegistry(ctx as never)
   registry.register(createContextTimelineDefinition({}, () => true) as never)
@@ -120,6 +124,14 @@ function armSliced(ctx: Context, eventsById: Map<string, SessionEvent[]>, opts: 
     if (opts.hostileRestoreAt !== undefined && rig.restoreCalls.length === opts.hostileRestoreAt) return undefined
     return realRestore(...args)
   }) as typeof registry.restore
+  if (opts.dataBacked === true) {
+    const realViewCheckpoint = registry.viewCheckpoint.bind(registry)
+    registry.viewCheckpoint = ((...args: Parameters<typeof realViewCheckpoint>) => {
+      rig.viewed++
+      return realViewCheckpoint(...args)
+    }) as typeof registry.viewCheckpoint
+    if (opts.noViewCheckpoint === true) (registry as unknown as { viewCheckpoint?: unknown }).viewCheckpoint = undefined
+  }
   ctx.provide('connection', connectionOf(route))
   ctx.provide('sessionQuery', { listSessions: async () => state.listed })
   ctx.provide('sessionProjectionCache', {
@@ -149,6 +161,7 @@ function armSliced(ctx: Context, eventsById: Map<string, SessionEvent[]>, opts: 
   const sessionsFace: Record<string, unknown> = {
     get: (id: string) => (state.live.has(id) || threwPrepare.has(id) ? { id } : undefined),
   }
+  if (opts.dataBacked === true) sessionsFace.announce = () => {}
   if (opts.noPrepare !== true) {
     sessionsFace.prepare = (id: string, o: { seed: SessionEvent[]; meta: unknown; inheritedEventCount: number }) => {
       rig.prepares.push(id)
@@ -187,6 +200,42 @@ describe('the sliced cold fold (issue #145)', () => {
     assert.ok(rig.restoreCalls.length >= 3, `expected ≥3 sliced restores, got ${rig.restoreCalls.join(',')}`)
     const marker = { type: 'session/end-seed', seq: events.length, time: 1, data: {} } as SessionEvent
     assert.deepStrictEqual(rig.writes.get('monster'), referenceRows([...events, marker], 'monster'), 'sliced rows equal the single-shot rows at the resume-marker cut')
+  })
+
+  test('the data-backed generation slices to viewed rows and lands the plugin cache without a harness write', async () => {
+    const ctx = new Context()
+    const events = fakeEvents(4_001)
+    const rig = armSliced(ctx, new Map([['monster', events]]), { dataBacked: true, stat: true })
+    const ownCache = ownCacheStub()
+    const handle = watchActivityBackfill(ctx, undefined, undefined, { ownCache, config: {} })
+    await trigger(rig.route)
+    await until(() => (ownCache.saved.length === 1 ? true : undefined), 'the plugin-cache row landed')
+    handle()
+    assert.deepEqual(rig.coldSnapshots, [], 'the sliced path never calls coldSnapshot')
+    assert.deepEqual(rig.prepares, [], 'no Session is prepared on the data-backed generation')
+    assert.equal(rig.writes.size, 0, 'the harness projection cache is not written')
+    assert.equal(rig.viewed, 1, 'the sliced rows are viewed once')
+    assert.ok(rig.restoreCalls.length >= 3, `expected ≥3 sliced restores, got ${rig.restoreCalls.join(',')}`)
+    const session = ownCache.saved[0].session
+    assert.equal(session.id, 'monster')
+    assert.deepStrictEqual(session.activity, activityOf(activityReference(events)))
+    const materialization = (session as unknown as {
+      materialization?: { asOfSeq: number; values: Record<string, unknown> }
+    }).materialization
+    assert.equal(materialization?.asOfSeq, events.at(-1)?.seq)
+    assert.ok(materialization?.values.contextTimeline !== undefined)
+  })
+
+  test('a data-backed generation without the view face stays single-shot', async () => {
+    const ctx = new Context()
+    const rig = armSliced(ctx, new Map([['monster', fakeEvents(4_001)]]), { dataBacked: true, noViewCheckpoint: true })
+    const dispose = watchActivityBackfill(ctx)
+    await trigger(rig.route)
+    await until(() => (rig.coldSnapshots.length === 1 ? true : undefined), 'the single-shot fold ran')
+    dispose()
+    assert.deepEqual(rig.coldSnapshots, ['monster'])
+    assert.deepEqual(rig.prepares, [], 'the new store never receives the retired id-based prepare')
+    assert.equal(rig.writes.size, 0)
   })
 
   test('a session at or under the slice threshold, or one without the slice faces, stays on the single-shot coldSnapshot path', async () => {
@@ -869,10 +918,10 @@ describe('Config validator (cordis Standard Schema face)', () => {
       defaultToolSort: 'count',
       defaultFileSort: 'lines',
       insightsEntry: 'show',
-      defaultDurationCurve: 'show',
       overviewAutoSteps: '100',
       defaultOverviewRange: '30d',
       fleetTab: 'show',
+      sessionPanelCard: 'show',
       balanceSource: 'account',
       promptPrefix: '',
       promptSuffix: '',
@@ -902,7 +951,7 @@ describe('Config validator (cordis Standard Schema face)', () => {
 describe('preference fields (the Config-form generation surface)', () => {
   test('every preference is volatile-marked; the bounds are not', () => {
     const dict = Config.dict ?? {}
-    for (const pref of ['defaultPlacement', 'defaultGranularity', 'defaultTimelineMode', 'defaultDeltaBase', 'defaultToolSort', 'defaultFileSort', 'insightsEntry', 'defaultDurationCurve', 'overviewAutoSteps', 'defaultOverviewRange', 'fleetTab', 'balanceSource', 'promptPrefix', 'promptSuffix']) {
+    for (const pref of ['defaultPlacement', 'defaultGranularity', 'defaultTimelineMode', 'defaultDeltaBase', 'defaultToolSort', 'defaultFileSort', 'insightsEntry', 'overviewAutoSteps', 'defaultOverviewRange', 'fleetTab', 'sessionPanelCard', 'balanceSource', 'promptPrefix', 'promptSuffix']) {
       assert.equal((dict[pref] as z['dict'] extends undefined ? never : { meta?: { volatile?: boolean } }).meta?.volatile, true, pref)
     }
     for (const bound of ['maxRequestSteps', 'maxKeptTurns', 'maxEvents', 'maxNodes', 'maxArchiveNodes', 'maxFileOps']) {
@@ -911,17 +960,18 @@ describe('preference fields (the Config-form generation surface)', () => {
   })
 
   test('preferences resolve to defaults, stale values degrade, and stored values survive', () => {
-    const resolved = Config({ defaultGranularity: 'bogus', overviewAutoSteps: '50', defaultOverviewRange: 'bogus', balanceSource: 'bogus', promptPrefix: 7, promptSuffix: {} } as unknown as Config)
+    const resolved = Config({ defaultGranularity: 'bogus', overviewAutoSteps: '50', defaultOverviewRange: 'bogus', sessionPanelCard: 'visible', balanceSource: 'bogus', promptPrefix: 7, promptSuffix: {} } as unknown as Config)
     assert.equal(deref(resolved.defaultGranularity), 'step')
     assert.equal(deref(resolved.overviewAutoSteps), '100')
     assert.equal(deref(resolved.defaultOverviewRange), '30d')
+    assert.equal(deref(resolved.sessionPanelCard), 'show', 'an unknown card arm degrades to show')
     assert.equal(deref(resolved.balanceSource), 'account', 'an unknown source degrades to the account arm')
     assert.equal(deref(resolved.promptPrefix), '', 'a non-string prompt value degrades to the empty default')
     assert.equal(deref(resolved.promptSuffix), '')
-    const stored = Config({ defaultPlacement: 'hide', defaultFileSort: 'count', insightsEntry: 'hide', overviewAutoSteps: 'off', defaultOverviewRange: '7d', fleetTab: 'hide', balanceSource: 'api', promptPrefix: 'Be terse.', promptSuffix: 'Sign as Atlas.' }) as unknown as Record<string, unknown>
+    const stored = Config({ defaultPlacement: 'hide', defaultFileSort: 'count', insightsEntry: 'hide', overviewAutoSteps: 'off', defaultOverviewRange: '7d', fleetTab: 'hide', sessionPanelCard: 'hide', balanceSource: 'api', promptPrefix: 'Be terse.', promptSuffix: 'Sign as Atlas.' }) as unknown as Record<string, unknown>
     assert.deepEqual(
-      ['defaultPlacement', 'defaultFileSort', 'insightsEntry', 'overviewAutoSteps', 'defaultOverviewRange', 'fleetTab', 'balanceSource', 'promptPrefix', 'promptSuffix'].map(key => deref(stored[key])),
-      ['hide', 'count', 'hide', 'off', '7d', 'hide', 'api', 'Be terse.', 'Sign as Atlas.'],
+      ['defaultPlacement', 'defaultFileSort', 'insightsEntry', 'overviewAutoSteps', 'defaultOverviewRange', 'fleetTab', 'sessionPanelCard', 'balanceSource', 'promptPrefix', 'promptSuffix'].map(key => deref(stored[key])),
+      ['hide', 'count', 'hide', 'off', '7d', 'hide', 'hide', 'api', 'Be terse.', 'Sign as Atlas.'],
     )
   })
 })

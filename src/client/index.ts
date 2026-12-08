@@ -2,6 +2,7 @@ import { createElement as h } from 'react'
 import { DICTS } from './i18n'
 import { registerContextCommand } from './command'
 import { makeContextModal } from './components/contextModal'
+import { makeContextSection } from './components/contextPanel'
 import { makeOverviewPanel } from './components/overviewPanel'
 import { resetSessionWarm } from './prefetch'
 import { disposeRetention } from './retention'
@@ -21,6 +22,7 @@ import { watchHistoryFaces } from './historyPage'
 import { resetVersionSource } from './versionSource'
 import { registerCostRefresh, resetCostRefresh } from './costRefresh'
 import { watchPlacement } from './placement'
+import { watchGate } from './toggleGate'
 import { watchSidebarContextTab } from './sidebar'
 import { makeViewKit } from './viewkit'
 
@@ -44,6 +46,7 @@ import './styles/agentGraph.css'
 import './styles/fleet.css'
 import './styles/pulse.css'
 import './styles/overview.css'
+import './styles/contextPanel.css'
 import './styles/dateRange.css'
 import './styles/recom.css'
 
@@ -114,6 +117,30 @@ function apply(ctx: ClientCtx): void {
       props => h(ContextJump, props),
     )
   })
+
+  const installSection = (): (() => void) => {
+    try {
+      const ContextSection = makeContextSection(ctx, kit)
+      const dispose = ctx.slots.inject('conversation.session.panel.section', () => {
+        try {
+          return ctx.slots.register(
+            { name: 'conversation.session.panel.section', id: 'dsh-context', order: 10, locale: NS, label: () => t('tab.context') },
+            props => h(ContextSection, props),
+          )
+        } catch {
+          return () => {}
+        }
+      })
+      return typeof dispose === 'function' ? dispose as () => void : () => {}
+    } catch {
+      return () => {}
+    }
+  }
+  ctx.effect(() => watchGate(
+    settings.store,
+    () => settings.sessionPanelCard() === 'show',
+    () => [installSection()],
+  ), 'dsh-context: session panel card')
 
   registerContextCommand(ctx, kit)
   const ContextModal = makeContextModal(ctx, kit, settings)

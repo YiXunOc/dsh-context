@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'vitest'
 import { deltaBandsOf, deltaTotalsOf, dnaBaseLabel, dnaDeltaMaximaOf, dnaOf, timelineBandsOf, type TimelineBand } from '../../src/client/dna'
 import { CAT_COLOR } from '../../src/client/categories'
-import { makeKit, surfaceNode } from './helpers/kit'
-import { assemble, type Assembled } from '../../src/shared/assemble'
+import { assembled, makeKit, surfaceNode } from './helpers/kit'
+import { assemble } from '../../src/shared/assemble'
 import { type ContextHeaders, type ContextTimeline, type HeaderRecord, type HeaderTool, type RequestRecord, type SurfaceNode, type SystemPromptNode } from '../../src/shared/types'
 import { createContextSettings, overviewThresholdOf, type SettingsField, type SettingsScopeLike } from '../../src/client/settings'
 import { fromPartyOf, includesAgent, initialsOf, avatarLabelsOf, avatarLabelOf, kindGroupOf, nameOfParty, NAME_PARTY_PREFIX, previewOf, settledToneOf, UNKNOWN_PARTY } from '../../src/client/commsModel'
@@ -13,9 +13,7 @@ import { type CommsRow } from '../../src/client/fleetDetail'
 
 describe('dna', () => {
 
-function asm(over: Partial<Assembled>): Assembled {
-  return { live: true, header: null, system: null, nodes: [], missingLive: 0, approximate: false, ...over }
-}
+const asm = assembled
 
 function header(over: Partial<HeaderRecord>): HeaderRecord {
   return { seq: 10, time: 9000, tools: [], ...over }
@@ -230,6 +228,11 @@ describe('dnaDeltaMaximaOf', () => {
     })
     const requests = [reqAt(1), reqAt(3), reqAt(5), reqAt(6), reqAt(9)]
     assert.deepEqual(dnaDeltaMaximaOf(data, null, requests), reference(data, null, requests))
+    const refunded = timeline({
+      nodes: [nodeOf(1, 50)],
+      systems: [system({ seq: 1, tokens: 100 }), system({ seq: 3, tokens: -40 })],
+    })
+    assert.deepEqual(dnaDeltaMaximaOf(refunded, null, [reqAt(2), reqAt(4)]), reference(refunded, null, [reqAt(2), reqAt(4)]))
   })
 
   test('matches the band fold across header epochs with changing tool schemas', () => {
@@ -408,10 +411,10 @@ describe('createContextSettings defaults', () => {
       toolSort: 'count',
       fileSort: 'lines',
       insightsEntry: 'show',
-      durationCurve: 'show',
       overviewAutoSteps: '100',
       overviewRange: '30d',
       fleetTab: 'show',
+      sessionPanelCard: 'show',
       balanceSource: 'account',
       promptPrefix: '',
       promptSuffix: '',
@@ -503,6 +506,8 @@ describe('set', () => {
       ['insightsEntry', 'show', 'hide', 'hide', s => s.insightsEntry()],
       ['fleetTab', 'hide', undefined, 'show', s => s.fleetTab()],
       ['fleetTab', 'show', 'hide', 'hide', s => s.fleetTab()],
+      ['sessionPanelCard', 'hide', undefined, 'show', s => s.sessionPanelCard()],
+      ['sessionPanelCard', 'show', 'hide', 'hide', s => s.sessionPanelCard()],
     ]
     for (const [field, picked, truth, expected, read] of cases) {
       const s = createContextSettings()
@@ -549,10 +554,10 @@ describe('attach', () => {
         defaultToolSort: 'name',
         defaultFileSort: 'path',
         insightsEntry: 'hide',
-        defaultDurationCurve: 'hide',
         overviewAutoSteps: '300',
         defaultOverviewRange: '7d',
         fleetTab: 'hide',
+        sessionPanelCard: 'hide',
         balanceSource: 'api',
         promptPrefix: 'Be terse.',
         promptSuffix: 'Sign as Atlas.',
@@ -569,10 +574,10 @@ describe('attach', () => {
       toolSort: 'name',
       fileSort: 'path',
       insightsEntry: 'hide',
-      durationCurve: 'hide',
       overviewAutoSteps: '300',
       overviewRange: '7d',
       fleetTab: 'hide',
+      sessionPanelCard: 'hide',
       balanceSource: 'api',
       promptPrefix: 'Be terse.',
       promptSuffix: 'Sign as Atlas.',
@@ -581,7 +586,7 @@ describe('attach', () => {
     const defaults = createContextSettings()
     defaults.attach(new TestSettingsScope({
       status: 'ready',
-      value: { defaultPlacement: 'all', defaultGranularity: 'step', defaultTimelineMode: 'total', defaultDeltaBase: 'step', defaultToolSort: 'count', defaultFileSort: 'lines', insightsEntry: 'show', overviewAutoSteps: '200', defaultOverviewRange: '7d' },
+      value: { defaultPlacement: 'all', defaultGranularity: 'step', defaultTimelineMode: 'total', defaultDeltaBase: 'step', defaultToolSort: 'count', defaultFileSort: 'lines', insightsEntry: 'show', overviewAutoSteps: '200', defaultOverviewRange: '7d', sessionPanelCard: 'show' },
       writable: false,
     }))
     assert.equal(defaults.defaultPlacement(), 'all')
@@ -593,6 +598,7 @@ describe('attach', () => {
     assert.equal(defaults.insightsEntry(), 'show')
     assert.equal(defaults.overviewAutoSteps(), '200')
     assert.equal(defaults.defaultOverviewRange(), '7d')
+    assert.equal(defaults.sessionPanelCard(), 'show')
     assert.equal(defaults.balanceSource(), 'account')
   })
 
@@ -618,10 +624,10 @@ describe('attach', () => {
         toolSort: 'count',
         fileSort: 'lines',
         insightsEntry: 'show',
-        durationCurve: 'show',
         overviewAutoSteps: '100',
         overviewRange: '30d',
         fleetTab: 'show',
+        sessionPanelCard: 'show',
         balanceSource: 'account',
         promptPrefix: '',
         promptSuffix: '',
@@ -634,7 +640,7 @@ describe('attach', () => {
     const s = createContextSettings()
     s.attach(new TestSettingsScope({
       status: 'ready',
-      value: { defaultPlacement: 'window', defaultGranularity: 'bogus', defaultTimelineMode: 7, defaultDeltaBase: 'bogus', defaultToolSort: 'alpha', defaultFileSort: 'alpha', insightsEntry: 42, defaultDurationCurve: 'always', overviewAutoSteps: 200, defaultOverviewRange: 'week', fleetTab: 7, balanceSource: 'credit', promptPrefix: 9, promptSuffix: {} },
+      value: { defaultPlacement: 'window', defaultGranularity: 'bogus', defaultTimelineMode: 7, defaultDeltaBase: 'bogus', defaultToolSort: 'alpha', defaultFileSort: 'alpha', insightsEntry: 42, overviewAutoSteps: 200, defaultOverviewRange: 'week', fleetTab: 7, sessionPanelCard: 'visible', balanceSource: 'credit', promptPrefix: 9, promptSuffix: {} },
       writable: false,
     }))
     assert.equal(s.defaultPlacement(), 'all')
@@ -644,10 +650,10 @@ describe('attach', () => {
     assert.equal(s.defaultToolSort(), 'count')
     assert.equal(s.defaultFileSort(), 'lines')
     assert.equal(s.insightsEntry(), 'show')
-    assert.equal(s.defaultDurationCurve(), 'show')
     assert.equal(s.overviewAutoSteps(), '100')
     assert.equal(s.defaultOverviewRange(), '30d')
     assert.equal(s.fleetTab(), 'show')
+    assert.equal(s.sessionPanelCard(), 'show')
     assert.equal(s.balanceSource(), 'account', 'an unknown source degrades to the account arm')
     assert.equal(s.store.getSnapshot().promptPrefix, '', 'a non-string prompt value degrades to the empty default')
     assert.equal(s.store.getSnapshot().promptSuffix, '')
@@ -657,7 +663,7 @@ describe('attach', () => {
     const cases: [SettingsField, string, unknown, string, () => string][] = [
       ['defaultPlacement', 'tab', 42, 'all', () => s.defaultPlacement()],
       ['insightsEntry', 'hide', 'visible', 'show', () => s.insightsEntry()],
-      ['defaultDurationCurve', 'hide', 'always', 'show', () => s.defaultDurationCurve()],
+      ['sessionPanelCard', 'hide', 'visible', 'show', () => s.sessionPanelCard()],
       ['overviewAutoSteps', '200', '50', '100', () => s.overviewAutoSteps()],
       ['defaultOverviewRange', '7d', 'quarter', '30d', () => s.defaultOverviewRange()],
       ['defaultOverviewRange', 'today', 'all', '30d', () => s.defaultOverviewRange()],
@@ -677,7 +683,7 @@ describe('attach', () => {
     s.set('defaultPlacement', 'tab')
     s.set('defaultToolSort', 'size')
     s.set('insightsEntry', 'hide')
-    s.set('defaultDurationCurve', 'hide')
+    s.set('sessionPanelCard', 'hide')
     s.set('overviewAutoSteps', '100')
     s.set('defaultOverviewRange', 'today')
     s.set('balanceSource', 'api')
@@ -689,7 +695,7 @@ describe('attach', () => {
     assert.equal(s.defaultToolSort(), 'size', 'the in-session tool sort survives a section without the field')
     assert.equal(s.defaultFileSort(), 'latest')
     assert.equal(s.insightsEntry(), 'hide', 'the in-session entry choice survives a section without the field')
-    assert.equal(s.defaultDurationCurve(), 'hide', 'the in-session curve choice survives a section without the field')
+    assert.equal(s.sessionPanelCard(), 'hide', 'the in-session panel card choice survives a section without the field')
     assert.equal(s.overviewAutoSteps(), '100', 'the in-session auto-overview choice survives a section without the field')
     assert.equal(s.defaultOverviewRange(), 'today', 'the in-session overview range survives a section without the field')
     assert.equal(s.balanceSource(), 'api', 'the in-session balance source survives a section without the field')
@@ -766,10 +772,10 @@ describe('attach', () => {
       toolSort: 'count',
       fileSort: 'lines',
       insightsEntry: 'show',
-      durationCurve: 'show',
       overviewAutoSteps: '100',
       overviewRange: '30d',
       fleetTab: 'show',
+      sessionPanelCard: 'show',
       balanceSource: 'account',
       promptPrefix: '',
       promptSuffix: '',
